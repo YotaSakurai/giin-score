@@ -42,7 +42,7 @@ SKIP_ROLE_CATEGORIES = {"cabinet", "chair"}
 # LLMバックエンド設定
 LLM_BACKEND = os.environ.get("SPEECH_QUALITY_BACKEND", "ollama")  # "ollama" or "anthropic"
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_BASE_URL", "http://host.docker.internal:11434")
-OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "qwen2.5:14b")
+OLLAMA_MODEL = os.environ.get("OLLAMA_MODEL", "gemma4:12b")
 
 SYSTEM_PROMPT = """\
 あなたは国会質疑の品質を客観的に評価する分析システムです。
