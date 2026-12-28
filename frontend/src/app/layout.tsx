@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 const siteName = "GiinScore";
 const siteDescription =
   "国会の公開データに基づく政治家の活動量を可視化するダッシュボード。立法活動・投票行動・政策影響力・透明性の4軸で議員のパフォーマンスを定量化します。";
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://giinscore.jp";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://giin-score.jp";
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),

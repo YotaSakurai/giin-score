@@ -11,7 +11,7 @@ export function generateStaticParams() {
   return routing.locales.map((locale) => ({ locale }));
 }
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://giinscore.jp";
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://giin-score.jp";
 
 const organizationJsonLd = {
   "@context": "https://schema.org",
