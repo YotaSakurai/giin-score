@@ -17,7 +17,17 @@ import { Pagination } from "@/components/ui/pagination";
 import { LoadingSpinner } from "@/components/ui/loading";
 import { useReviews, useReviewSummary } from "@/lib/hooks";
 import { postApi, deleteApi } from "@/lib/api";
-import { getReviewerId, getDisplayName, setDisplayName } from "@/lib/reviewer";
+import {
+  getReviewerId,
+  resetReviewerId,
+  getLikerId,
+  getDisplayName,
+  setDisplayName,
+  getReviewToken,
+  getMyReviewId,
+  saveReviewToken,
+  removeReviewToken,
+} from "@/lib/reviewer";
 import type { ScoreDetail, ReviewResponse } from "@/lib/types";
 import { AXIS_LABELS } from "@/lib/types";
 
@@ -37,7 +47,10 @@ const AXES = [
 type AxisKey = (typeof AXES)[number];
 
 export function UserReviewSection({ memberId, aiScores }: UserReviewSectionProps) {
-  const [reviewerId] = useState(() => getReviewerId());
+  const [reviewerId, setReviewerId] = useState(() => getReviewerId());
+  const [likerId] = useState(() => getLikerId());
+  // 自分のレビューは一覧の reviewer_id ではなく、作成時に保存したIDで判定する
+  const [myReviewId, setMyReviewId] = useState<number | null>(() => getMyReviewId(memberId));
   const [sort, setSort] = useState<"likes" | "newest">("likes");
   const [page, setPage] = useState(1);
 
@@ -45,7 +58,7 @@ export function UserReviewSection({ memberId, aiScores }: UserReviewSectionProps
     sort,
     page,
     per_page: 10,
-    liker_id: reviewerId || undefined,
+    liker_id: likerId || undefined,
   });
   const { data: summary, mutate: mutateSummary } = useReviewSummary(memberId);
 
@@ -53,8 +66,8 @@ export function UserReviewSection({ memberId, aiScores }: UserReviewSectionProps
   const reviewPages = reviewData?.pages ?? 0;
 
   const myReview = useMemo(
-    () => reviews.find((r) => r.reviewer_id === reviewerId),
-    [reviews, reviewerId],
+    () => reviews.find((r) => r.id === myReviewId),
+    [reviews, myReviewId],
   );
 
   // --- Radar chart data ---
@@ -139,7 +152,11 @@ export function UserReviewSection({ memberId, aiScores }: UserReviewSectionProps
         memberId={memberId}
         reviewerId={reviewerId}
         existingReview={myReview}
-        onSubmit={refreshAll}
+        onReviewerIdChange={setReviewerId}
+        onSubmit={(reviewId) => {
+          setMyReviewId(reviewId);
+          refreshAll();
+        }}
       />
 
       {/* D) レビュー一覧 */}
@@ -177,9 +194,11 @@ export function UserReviewSection({ memberId, aiScores }: UserReviewSectionProps
                   <ReviewCard
                     key={review.id}
                     review={review}
-                    isOwn={review.reviewer_id === reviewerId}
-                    reviewerId={reviewerId}
+                    memberId={memberId}
+                    isOwn={review.id === myReviewId}
+                    likerId={likerId}
                     onUpdate={refreshAll}
+                    onDeleted={() => setMyReviewId(null)}
                   />
                 ))}
               </div>
@@ -198,12 +217,14 @@ function ReviewForm({
   memberId,
   reviewerId,
   existingReview,
+  onReviewerIdChange,
   onSubmit,
 }: {
   memberId: number;
   reviewerId: string;
   existingReview?: ReviewResponse;
-  onSubmit: () => void;
+  onReviewerIdChange: (id: string) => void;
+  onSubmit: (reviewId: number) => void;
 }) {
   const [scores, setScores] = useState<Record<AxisKey, number>>({
     legislative_activity: 50,
@@ -216,6 +237,7 @@ function ReviewForm({
   const [displayName, setDisplayNameState] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   // Prefill from existing review
   useEffect(() => {
@@ -248,20 +270,48 @@ function ReviewForm({
   const handleSubmit = async () => {
     if (!reviewerId) return;
     setSubmitting(true);
+    setSubmitError(null);
+    const payload = {
+      display_name: displayName || null,
+      ...scores,
+      comment: comment || null,
+    };
     try {
       if (displayName) setDisplayName(displayName);
-      await postApi(`/members/${memberId}/reviews`, {
-        reviewer_id: reviewerId,
-        display_name: displayName || null,
-        ...scores,
-        comment: comment || null,
-      });
-      onSubmit();
+      const token = existingReview ? getReviewToken(existingReview.id) : null;
+      let created: ReviewResponse;
+      try {
+        created = await postApi<ReviewResponse>(
+          `/members/${memberId}/reviews`,
+          { reviewer_id: reviewerId, ...payload },
+          token ? { "X-Review-Edit-Token": token } : undefined,
+        );
+      } catch (e) {
+        // 編集トークン導入前の既存レビューと衝突した場合（403）は、
+        // 投稿用IDを作り直して新規レビューとして投稿し直す。
+        // 既存レビュー自体は書き換わらない。
+        if (!existingReview && e instanceof Error && e.message.includes("403")) {
+          const newId = resetReviewerId();
+          if (!newId) throw e;
+          onReviewerIdChange(newId);
+          created = await postApi<ReviewResponse>(`/members/${memberId}/reviews`, {
+            reviewer_id: newId,
+            ...payload,
+          });
+        } else {
+          throw e;
+        }
+      }
+      // 編集用トークンは作成時に一度だけ返るので必ず保存する
+      if (created.edit_token) {
+        saveReviewToken(memberId, created.id, created.edit_token);
+      }
+      onSubmit(created.id);
       if (!existingReview) {
         setExpanded(false);
       }
     } catch {
-      // TODO: error handling
+      setSubmitError("送信できませんでした。時間をおいて再度お試しください。");
     } finally {
       setSubmitting(false);
     }
@@ -337,6 +387,10 @@ function ReviewForm({
           <p className="text-xs text-muted-foreground text-right">{comment.length}/1000</p>
         </div>
 
+        {submitError && (
+          <p className="text-sm text-red-500">{submitError}</p>
+        )}
+
         <div className="flex gap-2">
           <button
             onClick={handleSubmit}
@@ -363,22 +417,26 @@ function ReviewForm({
 
 function ReviewCard({
   review,
+  memberId,
   isOwn,
-  reviewerId,
+  likerId,
   onUpdate,
+  onDeleted,
 }: {
   review: ReviewResponse;
+  memberId: number;
   isOwn: boolean;
-  reviewerId: string;
+  likerId: string;
   onUpdate: () => void;
+  onDeleted: () => void;
 }) {
   const [liking, setLiking] = useState(false);
 
   const handleLike = async () => {
-    if (!reviewerId || liking) return;
+    if (!likerId || liking) return;
     setLiking(true);
     try {
-      await postApi(`/reviews/${review.id}/like`, { liker_id: reviewerId });
+      await postApi(`/reviews/${review.id}/like`, { liker_id: likerId });
       onUpdate();
     } catch {
       // ignore
@@ -387,9 +445,17 @@ function ReviewCard({
     }
   };
 
+  // 編集用トークンを持つレビューだけ削除できる
+  const editToken = isOwn ? getReviewToken(review.id) : null;
+
   const handleDelete = async () => {
+    if (!editToken) return;
     try {
-      await deleteApi(`/reviews/${review.id}?reviewer_id=${encodeURIComponent(reviewerId)}`);
+      await deleteApi(`/reviews/${review.id}`, {
+        "X-Review-Edit-Token": editToken,
+      });
+      removeReviewToken(memberId, review.id);
+      onDeleted();
       onUpdate();
     } catch {
       // ignore
@@ -458,7 +524,7 @@ function ReviewCard({
         <p className="mt-3 text-sm text-muted-foreground whitespace-pre-wrap">{review.comment}</p>
       )}
 
-      {isOwn && (
+      {isOwn && editToken && (
         <div className="mt-3 flex gap-2">
           <button
             onClick={handleDelete}

@@ -149,9 +149,12 @@ class TestReviewsAPI:
             db.add(Member(id=1, name="テスト議員", chamber="representatives"))
         db.flush()
 
+        import hashlib
+
         review = UserReview(
             member_id=member_id,
             reviewer_id="user-123",
+            edit_token_hash=hashlib.sha256(b"test-edit-token").hexdigest(),
             display_name="テストユーザー",
             legislative_activity=80,
             voting_behavior=70,
@@ -179,10 +182,10 @@ class TestReviewsAPI:
         resp = client.put(
             f"/api/v1/reviews/{review.id}",
             json={
-                "reviewer_id": "user-123",
                 "display_name": "更新名",
                 "legislative_activity": 90,
             },
+            headers={"X-Review-Edit-Token": "test-edit-token"},
         )
         assert resp.status_code == 200
         assert resp.json()["display_name"] == "更新名"
@@ -191,7 +194,7 @@ class TestReviewsAPI:
     def test_update_review_not_found(self, client: TestClient):
         resp = client.put(
             "/api/v1/reviews/99999",
-            json={"reviewer_id": "user-123"},
+            json={"comment": "存在しない"},
         )
         assert resp.status_code == 404
 
@@ -199,22 +202,20 @@ class TestReviewsAPI:
         review = self._create_review(db)
         resp = client.put(
             f"/api/v1/reviews/{review.id}",
-            json={"reviewer_id": "wrong-user"},
+            json={"comment": "乗っ取り"},
+            headers={"X-Review-Edit-Token": "wrong-token"},
         )
         assert resp.status_code == 403
 
     def test_delete_review_not_found(self, client: TestClient):
-        resp = client.delete(
-            "/api/v1/reviews/99999",
-            params={"reviewer_id": "user-123"},
-        )
+        resp = client.delete("/api/v1/reviews/99999")
         assert resp.status_code == 404
 
     def test_delete_review_forbidden(self, client: TestClient, db: Session):
         review = self._create_review(db)
         resp = client.delete(
             f"/api/v1/reviews/{review.id}",
-            params={"reviewer_id": "wrong-user"},
+            headers={"X-Review-Edit-Token": "wrong-token"},
         )
         assert resp.status_code == 403
 
@@ -222,7 +223,7 @@ class TestReviewsAPI:
         review = self._create_review(db)
         resp = client.delete(
             f"/api/v1/reviews/{review.id}",
-            params={"reviewer_id": "user-123"},
+            headers={"X-Review-Edit-Token": "test-edit-token"},
         )
         assert resp.status_code == 200
         assert resp.json()["ok"] is True

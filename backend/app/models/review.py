@@ -26,6 +26,9 @@ class UserReview(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     member_id: Mapped[int] = mapped_column(Integer, ForeignKey("members.id"), nullable=False)
     reviewer_id: Mapped[str] = mapped_column(String(36), nullable=False)
+    # 編集用トークンのSHA-256ハッシュ。平文は保存しない。
+    # NULL = トークン導入前の既存レビュー（一般ユーザーは編集・削除不可）
+    edit_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     display_name: Mapped[str | None] = mapped_column(String(50), nullable=True)
 
     # 5軸スコア (0-100)

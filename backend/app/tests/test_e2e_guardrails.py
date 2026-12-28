@@ -777,7 +777,7 @@ class TestReviewAPIE2E:
         reviewer_id = "test-uuid-002"
 
         # 1回目
-        client.post(
+        first = client.post(
             "/api/v1/members/1/reviews",
             json={
                 "reviewer_id": reviewer_id,
@@ -789,7 +789,7 @@ class TestReviewAPIE2E:
             },
         )
 
-        # 2回目（更新）
+        # 2回目（更新）: 編集用トークン必須
         resp = client.post(
             "/api/v1/members/1/reviews",
             json={
@@ -801,6 +801,7 @@ class TestReviewAPIE2E:
                 "question_quality": 90,
                 "comment": "更新しました",
             },
+            headers={"X-Review-Edit-Token": first.json()["edit_token"]},
         )
         assert resp.status_code == 200
 
@@ -886,12 +887,17 @@ class TestReviewAPIE2E:
         )
         review_id = create_resp.json()["id"]
 
-        # 別のユーザーが削除しようとする
+        # 別のユーザーが削除しようとする（reviewer_id指定でも不可）
         del_resp = client.delete(f"/api/v1/reviews/{review_id}?reviewer_id=attacker-999")
         assert del_resp.status_code == 403
-
-        # 正しいユーザーなら削除できる
         del_resp = client.delete(f"/api/v1/reviews/{review_id}?reviewer_id=author-001")
+        assert del_resp.status_code == 403
+
+        # 編集用トークンがあれば削除できる
+        del_resp = client.delete(
+            f"/api/v1/reviews/{review_id}",
+            headers={"X-Review-Edit-Token": create_resp.json()["edit_token"]},
+        )
         assert del_resp.status_code == 200
 
     def test_review_score_validation(self, client, db):

@@ -794,10 +794,10 @@ class TestReviewUpdate:
         resp = client.put(
             f"/api/v1/reviews/{review_id}",
             json={
-                "reviewer_id": "test-uuid-001",
                 "legislative_activity": 90,
                 "comment": "やっぱりすごい",
             },
+            headers={"X-Review-Edit-Token": created["edit_token"]},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -812,9 +812,9 @@ class TestReviewUpdate:
         resp = client.put(
             f"/api/v1/reviews/{review_id}",
             json={
-                "reviewer_id": "test-uuid-001",
                 "legislative_activity": 100,
             },
+            headers={"X-Review-Edit-Token": created["edit_token"]},
         )
         assert resp.status_code == 200
         data = resp.json()
@@ -827,9 +827,9 @@ class TestReviewUpdate:
         resp = client.put(
             f"/api/v1/reviews/{review_id}",
             json={
-                "reviewer_id": "wrong-uuid",
                 "comment": "乗っ取り",
             },
+            headers={"X-Review-Edit-Token": "wrong-token"},
         )
         assert resp.status_code == 403
 
@@ -837,7 +837,6 @@ class TestReviewUpdate:
         resp = client.put(
             "/api/v1/reviews/9999",
             json={
-                "reviewer_id": "test-uuid-001",
                 "comment": "存在しない",
             },
         )

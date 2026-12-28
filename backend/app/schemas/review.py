@@ -15,7 +15,7 @@ class ReviewCreate(BaseModel):
 
 
 class ReviewUpdate(BaseModel):
-    reviewer_id: str = Field(..., max_length=36)
+    # 本人確認は X-Review-Edit-Token ヘッダーで行う（reviewer_idでは認可しない）
     display_name: str | None = Field(None, max_length=50)
     legislative_activity: float | None = Field(None, ge=0, le=100)
     voting_behavior: float | None = Field(None, ge=0, le=100)
@@ -28,7 +28,7 @@ class ReviewUpdate(BaseModel):
 class ReviewResponse(BaseModel):
     id: int
     member_id: int
-    reviewer_id: str
+    # reviewer_id は公開しない（本人確認の材料にしないため）
     display_name: str | None
     legislative_activity: float
     voting_behavior: float
@@ -39,6 +39,8 @@ class ReviewResponse(BaseModel):
     comment: str | None
     like_count: int
     is_liked: bool = False
+    # 作成時のみ一度だけ返す編集用トークン。一覧・更新レスポンスでは常にNone
+    edit_token: str | None = None
     created_at: datetime
     updated_at: datetime
 

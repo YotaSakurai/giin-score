@@ -137,10 +137,15 @@ export async function getSessions(): Promise<DietSession[]> {
   return fetchApi("/sessions");
 }
 
-export async function postApi<T>(path: string, body: unknown): Promise<T> {
+export async function postApi<T>(
+  path: string,
+  body: unknown,
+  headers?: Record<string, string>,
+): Promise<T> {
   return fetchApi<T>(path, {
     method: "POST",
     body: JSON.stringify(body),
+    headers,
   });
 }
 
@@ -151,6 +156,9 @@ export async function putApi<T>(path: string, body: unknown): Promise<T> {
   });
 }
 
-export async function deleteApi<T>(path: string): Promise<T> {
-  return fetchApi<T>(path, { method: "DELETE" });
+export async function deleteApi<T>(
+  path: string,
+  headers?: Record<string, string>,
+): Promise<T> {
+  return fetchApi<T>(path, { method: "DELETE", headers });
 }

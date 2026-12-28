@@ -278,9 +278,12 @@ class TestReviewsPartialUpdate:
             db.add(Member(id=1, name="テスト議員", chamber="representatives"))
             db.flush()
 
+        import hashlib
+
         review = UserReview(
             member_id=1,
             reviewer_id="user-123",
+            edit_token_hash=hashlib.sha256(b"test-edit-token").hexdigest(),
             display_name="テストユーザー",
             legislative_activity=80,
             voting_behavior=70,
@@ -299,8 +302,8 @@ class TestReviewsPartialUpdate:
         review = self._create_review(db)
         resp = client.put(
             f"/api/v1/reviews/{review.id}",
+            headers={"X-Review-Edit-Token": "test-edit-token"},
             json={
-                "reviewer_id": "user-123",
                 "voting_behavior": 90,
                 "policy_influence": 85,
                 "transparency": 80,

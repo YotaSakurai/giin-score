@@ -1,4 +1,8 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+import hashlib
+import hmac
+import secrets
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import func
@@ -23,7 +27,29 @@ def _compute_total(la: float, vb: float, pi: float, tr: float, qq: float) -> flo
     return (la + vb + pi + tr + qq) / 5
 
 
-def _to_response(review: UserReview, liker_id: str | None, db: Session = None) -> dict:
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _verify_edit_token(review: UserReview, token: str | None) -> None:
+    """編集・削除・上書きの本人確認。
+
+    reviewer_id の一致では認可しない（過去に一覧レスポンスで露出していたため）。
+    トークン未発行の既存レビュー（edit_token_hash がNULL）は
+    一般ユーザーが編集・削除できない。
+    """
+    if not review.edit_token_hash or not token:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    if not hmac.compare_digest(review.edit_token_hash, _hash_token(token)):
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+
+def _to_response(
+    review: UserReview,
+    liker_id: str | None,
+    db: Session = None,
+    edit_token: str | None = None,
+) -> dict:
     is_liked = False
     if liker_id and hasattr(review, "likes") and review.likes is not None:
         # selectinload済みの場合はメモリで判定 (N+1回避)
@@ -39,7 +65,6 @@ def _to_response(review: UserReview, liker_id: str | None, db: Session = None) -
     return {
         "id": review.id,
         "member_id": review.member_id,
-        "reviewer_id": review.reviewer_id,
         "display_name": review.display_name,
         "legislative_activity": review.legislative_activity,
         "voting_behavior": review.voting_behavior,
@@ -50,6 +75,7 @@ def _to_response(review: UserReview, liker_id: str | None, db: Session = None) -
         "comment": review.comment,
         "like_count": review.like_count,
         "is_liked": is_liked,
+        "edit_token": edit_token,
         "created_at": review.created_at,
         "updated_at": review.updated_at,
     }
@@ -130,6 +156,7 @@ def create_review(
     request: Request,
     member_id: int,
     body: ReviewCreate,
+    x_review_edit_token: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     total = _compute_total(
@@ -151,6 +178,9 @@ def create_review(
     )
 
     if existing:
+        # 既存レビューの上書きは編集用トークン必須。
+        # reviewer_id を知っているだけでは書き換えられない。
+        _verify_edit_token(existing, x_review_edit_token)
         existing.display_name = body.display_name
         existing.legislative_activity = body.legislative_activity
         existing.voting_behavior = body.voting_behavior
@@ -163,9 +193,11 @@ def create_review(
         db.refresh(existing)
         return _to_response(existing, body.reviewer_id, db)
 
+    edit_token = secrets.token_urlsafe(32)
     review = UserReview(
         member_id=member_id,
         reviewer_id=body.reviewer_id,
+        edit_token_hash=_hash_token(edit_token),
         display_name=body.display_name,
         legislative_activity=body.legislative_activity,
         voting_behavior=body.voting_behavior,
@@ -178,7 +210,8 @@ def create_review(
     db.add(review)
     db.commit()
     db.refresh(review)
-    return _to_response(review, body.reviewer_id, db)
+    # 編集用トークンは作成レスポンスで一度だけ返す
+    return _to_response(review, body.reviewer_id, db, edit_token=edit_token)
 
 
 @router.put("/reviews/{review_id}", response_model=ReviewResponse)
@@ -187,13 +220,13 @@ def update_review(
     request: Request,
     review_id: int,
     body: ReviewUpdate,
+    x_review_edit_token: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     review = db.query(UserReview).filter(UserReview.id == review_id).first()
     if not review:
         raise HTTPException(status_code=404, detail="Review not found")
-    if review.reviewer_id != body.reviewer_id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    _verify_edit_token(review, x_review_edit_token)
 
     if body.display_name is not None:
         review.display_name = body.display_name
@@ -219,7 +252,7 @@ def update_review(
     )
     db.commit()
     db.refresh(review)
-    return _to_response(review, body.reviewer_id, db)
+    return _to_response(review, None, db)
 
 
 @router.delete("/reviews/{review_id}")
@@ -227,14 +260,13 @@ def update_review(
 def delete_review(
     request: Request,
     review_id: int,
-    reviewer_id: str = Query(...),
+    x_review_edit_token: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
     review = db.query(UserReview).filter(UserReview.id == review_id).first()
     if not review:
         raise HTTPException(status_code=404, detail="Review not found")
-    if review.reviewer_id != reviewer_id:
-        raise HTTPException(status_code=403, detail="Not authorized")
+    _verify_edit_token(review, x_review_edit_token)
 
     db.delete(review)
     db.commit()

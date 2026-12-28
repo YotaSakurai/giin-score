@@ -310,7 +310,6 @@ export const AXIS_DESCRIPTIONS: Record<string, string> = {
 export interface ReviewResponse {
   id: number;
   member_id: number;
-  reviewer_id: string;
   display_name: string | null;
   legislative_activity: number;
   voting_behavior: number;
@@ -321,6 +320,8 @@ export interface ReviewResponse {
   comment: string | null;
   like_count: number;
   is_liked: boolean;
+  /** 作成レスポンスでのみ一度だけ返る編集用トークン。一覧では null */
+  edit_token?: string | null;
   created_at: string;
   updated_at: string;
 }
