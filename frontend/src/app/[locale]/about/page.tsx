@@ -18,8 +18,7 @@ export default function AboutPage() {
       <div className="mb-8 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-4 py-3">
         <p className="text-sm text-amber-800 dark:text-amber-200 font-medium mb-1">重要な注意事項</p>
         <p className="text-xs text-amber-700 dark:text-amber-300">
-          本スコアは国会の公開データに基づく活動量の可視化であり、政治家の能力・人格・政策の正しさを評価するものではありません。
-          スコアはあくまで「何をどれだけやったか」という量的指標であり、政策の質や正当性を評価するものではありません。
+          本スコアは中立な指標ではありません。国力・国民生活の向上と質疑時間の生産性を核に、与党側を概ね支持し、若年層→高齢層への移転是正・社会保障支出削減・消費税減税を支持する観点を明示したうえで、行動ベースの基準を一律適用しています。個人名・政党名による順位操作はしていません。
         </p>
       </div>
 
@@ -53,11 +52,10 @@ export default function AboutPage() {
         </Card>
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">イデオロギー中立</CardTitle>
+            <CardTitle className="text-base">観点の明示（中立ではない）</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground">
-            保守/リベラル等の政策の方向性は一切評価しません。与党・野党の立場による有利不利を排除します。
-            評価するのは「何を主張するか」ではなく「どれだけ実質的な政策議論ができているか」です。
+            与党側を概ね支持する立場から、成立閣法の成果と閣法への賛成を上限付きで評価します。厳しく追及する側が正しいとは扱わず、質問の前提と責任範囲の正しさを見ます。野党のパフォーマンス政治は質問品質で減点します。財政観は若年層→高齢層への移転是正・社会保障支出削減・消費税減税の支持、所得制限付き支援金への懐疑です。
           </CardContent>
         </Card>
       </div>
@@ -67,61 +65,61 @@ export default function AboutPage() {
       {/* 5軸スコア説明 */}
       <h2 className="text-xl font-bold text-foreground mb-4">5軸スコア</h2>
       <p className="text-sm text-muted-foreground mb-6">
-        GiinScoreは、イデオロギーフリーの設計原則に基づき、以下の5つの軸で議員の活動を定量化します。
-        政策の「方向性」ではなく「行動量と質」を計測します。
+        GiinScoreは、上記の観点を明示したうえで、以下の5つの軸で議員の行動と成果を定量化します。
       </p>
 
       <div className="space-y-4 mb-8">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">1. 立法活動スコア (LAS) - デフォルト重み: 25%</CardTitle>
+            <CardTitle className="text-base">1. 立法活動スコア (LAS) - デフォルト重み: 30%</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2">
             <p>法案の発議と委員会での質疑活動を計測します。</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>法案発議数（筆頭発議者: 1.0, 共同5名以下: 0.5, 6-20名: 0.3, 21名超: 0.1）× (1 + 成立率)</li>
-              <li>委員会質疑回数 × 質疑密度係数（平均発言文字数 / 基準値3000, 上限2.0）</li>
+              <li>法案発議（筆頭・共同の重み合計を飽和型で換算、上限30点）</li>
+              <li>実効発言量（1発言1200字で頭打ち）× 質問品質の二乗で重み付け（上限55点、閣僚・委員長は答弁が職務のため上限25点）。短い発言の積み上げでは稼げません</li>
+              <li>質問主意書（上限8点）</li>
             </ul>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">2. 投票行動スコア (VBS) - デフォルト重み: 20%</CardTitle>
+            <CardTitle className="text-base">2. 投票行動スコア (VBS) - デフォルト重み: 15%</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2">
             <p>投票への参加率を計測します。</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>投票参加率 = 投票参加数 / 投票機会総数 × 100</li>
-              <li>棄権は意思表示として参加カウント</li>
-              <li>欠席は非参加としてカウント</li>
-              <li>注: 党議拘束に従った投票か造反かの情報は表示しますが、スコアには加算しません</li>
+              <li>参加率90%・閣法賛成率80%で50点になる中心化スケールで評価します</li>
+              <li>閣法への反対が多いほど下がります（観点の明示）</li>
+              <li>投票記録が構造的に無い衆議院は欠測として総合から除外します（0点にも高得点にもしません）</li>
             </ul>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">3. 政策影響力スコア (PIS) - デフォルト重み: 20%</CardTitle>
+            <CardTitle className="text-base">3. 政策影響力スコア (PIS) - デフォルト重み: 25%</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2">
             <p>発議した法案の成立度合いを計測します。</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>成立法案への貢献（新規立法: 1.0, 大規模改正: 0.7, 軽微改正: 0.3）</li>
-              <li>質問主意書提出数 × 0.3</li>
+              <li>本人発議の成立法案（上限70点）</li>
+              <li>答弁付き質問主意書（上限20点、量産では稼げません）</li>
+              <li>成立閣法の政府成果配分: 閣僚は上限70点、与党一般議員は上限35点、個人の活動量で按分</li>
             </ul>
           </CardContent>
         </Card>
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">4. 透明性スコア (TS) - デフォルト重み: 15%</CardTitle>
+            <CardTitle className="text-base">4. 透明性スコア (TS) - デフォルト重み: 10%</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2">
             <p>公開活動への参加度を計測します。</p>
             <ul className="list-disc pl-5 space-y-1">
-              <li>委員会発言回数 / 全委員会開催数 × 100</li>
-              <li>委員会の多様性（異なる委員会への参加率）</li>
+              <li>発言した会議の種類の多様性（飽和型、上限60点）</li>
+              <li>政治資金の透明性（データがある場合、上限40点）</li>
             </ul>
           </CardContent>
         </Card>
@@ -131,44 +129,42 @@ export default function AboutPage() {
             <CardTitle className="text-base">5. 質問品質スコア (QQS) - デフォルト重み: 20%</CardTitle>
           </CardHeader>
           <CardContent className="text-sm text-muted-foreground space-y-2">
-            <p>国会での質疑内容をAI（Claude Haiku）が分析し、質の高い政策議論ができているかを評価します。</p>
+            <p>国会での質疑内容をAIが分析し、質の高い政策議論ができているかを評価します。建設性（前提・責任範囲の正確さと対案）と国益（財政観との整合を含む）を重く再重み付けします。</p>
             <ul className="list-disc pl-5 space-y-1">
               <li>政策的関連性: 国民生活・経済・安全保障に直接影響する政策課題か</li>
               <li>建設性: 対案や改善提案を伴う質問か（スキャンダル追及のみは低評価）</li>
               <li>専門性: 独自の調査・データに基づく追及か</li>
               <li>国益貢献度: 国力向上・国民生活改善への直接的な貢献度</li>
             </ul>
-            <p className="mt-2 text-xs">※ 各発言の4軸スコア平均が質問品質の基礎値となります</p>
+            <p className="mt-2 text-xs">※ 分析5件未満は欠測として総合から除外します</p>
           </CardContent>
         </Card>
       </div>
 
       <Separator className="my-8" />
 
-      {/* 正規化とグレード */}
-      <h2 className="text-xl font-bold text-foreground mb-4">正規化手法</h2>
+      {/* 絶対尺度とグレード */}
+      <h2 className="text-xl font-bold text-foreground mb-4">採点方式（v2・絶対尺度）</h2>
       <Card className="mb-8">
         <CardContent className="p-6 text-sm text-muted-foreground space-y-2">
-          <p><strong>パーセンタイルランク方式</strong>を採用しています。</p>
+          <p>比較群内パーセンタイルは廃止し、<strong>絶対尺度（飽和型スケーリング）</strong>で採点します。実績がほぼ無い軸はほぼ0点になり、周りが0だからといって高得点にはなりません。</p>
           <ul className="list-disc pl-5 space-y-1">
-            <li>比較群: 同一会期 × 同一院（衆/参） × 同一role_category</li>
-            <li>role_category: 閣僚 / 与党一般 / 野党幹部 / 野党一般 / 委員長等</li>
-            <li>各軸を0-100に正規化</li>
-            <li>パーセンタイル = (自分より低い人数 / 比較群総数) × 100</li>
+            <li>対象は会期内に活動実績があり政党情報のある議員のみ（政府参考人・参考人は除外、同一人物の衆参重複は代表1件）</li>
+            <li>欠測軸（衆議院の投票、質問品質の分析不足など）は0点にせず、総合の重みから除外して再正規化します</li>
+            <li>観点反映の上限: 成立閣法の配分は政策影響力軸内で閣僚70点・与党一般35点まで、閣法賛成は投票軸の中心化スケール内</li>
           </ul>
-          <p className="mt-4"><strong>総合スコア</strong> = LAS×0.25 + VBS×0.20 + PIS×0.20 + TS×0.15 + QQS×0.20</p>
-          <p className="text-xs text-muted-foreground mt-2">※ 重みはユーザーがスライダーで自由に変更できます</p>
+          <p className="mt-4"><strong>総合スコア</strong> = LAS×0.30 + VBS×0.15 + PIS×0.25 + TS×0.10 + QQS×0.20（欠測軸は除外）</p>
         </CardContent>
       </Card>
 
       <h2 className="text-xl font-bold text-foreground mb-4">グレード</h2>
       <div className="grid grid-cols-5 gap-2 mb-8">
         {[
-          { grade: "A", range: "80-100", color: "bg-emerald-500" },
-          { grade: "B", range: "60-79", color: "bg-blue-500" },
-          { grade: "C", range: "40-59", color: "bg-yellow-500" },
-          { grade: "D", range: "20-39", color: "bg-orange-500" },
-          { grade: "F", range: "0-19", color: "bg-red-500" },
+          { grade: "A", range: "35以上", color: "bg-emerald-500" },
+          { grade: "B", range: "28-34", color: "bg-blue-500" },
+          { grade: "C", range: "20-27", color: "bg-yellow-500" },
+          { grade: "D", range: "12-19", color: "bg-orange-500" },
+          { grade: "F", range: "12未満", color: "bg-red-500" },
         ].map(({ grade, range, color }) => (
           <Card key={grade} className="text-center">
             <CardContent className="p-4">
@@ -187,12 +183,12 @@ export default function AboutPage() {
       <h2 className="text-xl font-bold text-foreground mb-4">デフォルト重みの根拠</h2>
       <Card className="mb-8">
         <CardContent className="p-6 text-sm text-muted-foreground space-y-2">
-          <p>デフォルトの重み配分（LAS 25%, VBS 20%, PIS 20%, TS 15%, QQS 20%）は以下の考え方に基づいています:</p>
+          <p>デフォルトの重み配分（LAS 30%, VBS 15%, PIS 25%, TS 10%, QQS 20%）は以下の考え方に基づいています:</p>
           <ul className="list-disc pl-5 space-y-1">
-            <li><strong>立法活動 (25%)</strong>: 議員の本来的職務である立法に最大の重みを付与</li>
-            <li><strong>投票行動 (20%)</strong>: 国民の代理としての投票は基本的義務</li>
-            <li><strong>政策影響力 (20%)</strong>: 実際の政策実現への貢献度</li>
-            <li><strong>透明性 (15%)</strong>: データソースが限定的なため、やや低めに設定</li>
+            <li><strong>立法活動 (30%)</strong>: 議員の本来的職務である立法に最大の重みを付与</li>
+            <li><strong>投票行動 (15%)</strong>: 参加と閣法賛成。衆議院は記録が無いため欠測</li>
+            <li><strong>政策影響力 (25%)</strong>: 実際の政策実現への貢献度</li>
+            <li><strong>透明性 (10%)</strong>: データソースが限定的なため、やや低めに設定</li>
             <li><strong>質問品質 (20%)</strong>: 国会質疑の質はサービス理念「質疑時間の生産性」に直結する重要指標</li>
           </ul>
           <p className="mt-2">ユーザーはスライダーでこの重みを自由に変更でき、自分の価値観に基づいた評価が可能です。</p>
@@ -266,9 +262,9 @@ export default function AboutPage() {
       <Card className="mb-8">
         <CardContent className="p-6 text-sm text-muted-foreground space-y-2">
           <ul className="list-disc pl-5 space-y-2">
-            <li>量的指標のみを計測しており、政策の質・妥当性・影響力の深さは評価できません</li>
+            <li>観点を明示した指標であり、中立な評価ではありません。観点に同意しない場合の順位の受け取り方は変わります</li>
             <li>議員の活動は国会内に限らず、地元活動・政党内活動・外交活動等は含まれません</li>
-            <li>閣僚や委員長は立場上、法案発議や質疑の機会が構造的に異なります（role_categoryによる正規化で緩和）</li>
+            <li>閣僚は答弁発言の上限を下げ、成立閣法の成果配分で評価します。法案発議者データが欠けている会期では議員立法の個人配分ができません</li>
             <li>データソースの更新頻度や欠損により、一部のデータが反映されない場合があります</li>
             <li>議員名の名寄せ（同一人物の特定）に誤りが含まれる可能性があります</li>
             <li>スクレイピング対象サイトのHTML構造変更により、一時的にデータ取得が停止する可能性があります</li>
@@ -284,7 +280,7 @@ export default function AboutPage() {
         {[
           {
             q: "総合スコアと各軸の値が合わないように見えるのはなぜ？",
-            a: "総合スコアは5軸の重み付き平均ですが、各軸は同じ役職カテゴリ内でのパーセンタイルランクに変換されています。そのため単純な算術平均とは一致しません。また、デフォルトの重みは立法25%・投票20%・影響20%・透明15%・質問20%です。",
+            a: "欠測軸（衆議院の投票など）は重みから除外して再正規化するため、単純な加重平均とは一致しません。デフォルトの重みは立法30%・投票15%・影響25%・透明10%・質問20%です。",
           },
           {
             q: "スキャンダルや人格の問題はスコアに影響しないの？",
@@ -292,7 +288,7 @@ export default function AboutPage() {
           },
           {
             q: "異なる会期のスコアは比較できる？",
-            a: "各会期のスコアは、その会期内での相対的な位置（パーセンタイルランク）なので、同一議員の会期間の推移を見ることは可能です。ただし、会期ごとに比較群が変わるため、完全に同じ基準での比較ではない点にご注意ください。",
+            a: "絶対尺度のため会期間の比較は可能です。ただし会期の長さや成立法案数など、機会の量が会期ごとに違う点にご注意ください。",
           },
           {
             q: "自分の価値観で重みを変えられる？",
@@ -300,7 +296,7 @@ export default function AboutPage() {
           },
           {
             q: "閣僚や党幹部のスコアが低いのはなぜ？",
-            a: "閣僚は立場上、法案発議や委員会質疑の機会が一般議員と異なります。role_category（閣僚/与党一般/野党幹部等）で比較群を分けて正規化していますが、それでも構造的な差が残る場合があります。",
+            a: "閣僚は質問品質が欠測になり、答弁発言の上限も下げています。代わりに成立閣法の成果配分を受けます。構造的な差は残ります。",
           },
         ].map((item) => (
           <Card key={item.q}>

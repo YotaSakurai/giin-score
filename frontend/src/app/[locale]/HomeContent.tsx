@@ -208,7 +208,7 @@ export default function HomeContent() {
       {/* 免責表示 */}
       <div className="mb-6 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 px-4 py-3">
         <p className="text-xs text-amber-800 dark:text-amber-200">
-          本スコアは国会の公開データに基づく活動量の可視化であり、政治家の能力・人格・政策の正しさを評価するものではありません。
+          本スコアは中立な指標ではありません。国力・国民生活の向上を核に、与党側を概ね支持する観点を明示して採点しています。詳細は算出方法ページへ。
         </p>
       </div>
 
@@ -580,7 +580,7 @@ export default function HomeContent() {
               </div>
             </div>
             <p className="text-xs text-muted-foreground">
-              スコアは同じ院・同じ役職の議員同士でパーセンタイルランク（0-100）に変換しています。50が平均的な位置です。
+              スコアは絶対尺度です。実績のない軸はほぼ0点になり、欠測軸は総合から除外します。
             </p>
           </CardContent>
         </Card>

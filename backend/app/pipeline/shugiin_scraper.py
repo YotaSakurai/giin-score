@@ -271,25 +271,34 @@ def scrape_bills(db: Session, session_number: int) -> int:
 
 
 def _extract_bill_links(soup: BeautifulSoup, page_url: str) -> list[str]:
-    """法案詳細ページ（本文 honbun）へのリンクを抽出する。"""
+    """衆法・参法の経過ページへのリンクを抽出する。
+
+    提出者一覧は本文 (honbun) ではなく経過 (keika) ページにある。
+    閣法は提出者が内閣のため対象外。
+    """
     from urllib.parse import urljoin
 
     links = []
     seen = set()
-    for a_tag in soup.find_all("a", href=True):
-        href = a_tag["href"]
-        link_text = a_tag.get_text(strip=True)
-        # 「本文」リンクのみ抽出（経過ページは不要）
-        if "honbun" in href or link_text == "本文":
-            full_url = urljoin(page_url, href)
-            if full_url not in seen:
-                seen.add(full_url)
-                links.append(full_url)
+    for table in soup.find_all("table"):
+        caption = table.find("caption")
+        if not caption:
+            continue
+        caption_text = caption.get_text(strip=True)
+        if caption_text not in ("衆法の一覧", "参法の一覧"):
+            continue
+        for a_tag in table.find_all("a", href=True):
+            href = a_tag["href"]
+            if "keika" in href:
+                full_url = urljoin(page_url, href)
+                if full_url not in seen:
+                    seen.add(full_url)
+                    links.append(full_url)
     return links
 
 
 def _scrape_bill_detail(db: Session, client: httpx.Client, session_number: int, url: str) -> bool:
-    """個別法案の詳細ページをスクレイピングする。"""
+    """経過ページから議案提出者一覧を取得して紐づける。"""
     resp = client.get(url)
     resp.raise_for_status()
     resp.encoding = detect_encoding(resp)
@@ -300,59 +309,85 @@ def _scrape_bill_detail(db: Session, client: httpx.Client, session_number: int, 
     if not diet_session:
         return False
 
-    # 法案タイトル
-    title = ""
-    title_elem = soup.find("h3") or soup.find("h2")
-    if title_elem:
-        title = title_elem.get_text(strip=True)
+    # 経過ページの項目/内容テーブルを辞書化
+    fields: dict[str, str] = {}
+    for row in soup.find_all("tr"):
+        cells = row.find_all(["th", "td"])
+        if len(cells) >= 2:
+            key = cells[0].get_text(strip=True)
+            if key and key not in fields:
+                fields[key] = cells[1].get_text(" ", strip=True)
+
+    title = fields.get("議案件名", "")
+    bill_kind = fields.get("議案種類", "")
+    sponsors_text = fields.get("議案提出者一覧", "")
 
     if not title:
-        return False
+        # 旧形式フォールバック (h3タイトル + 提出者行)
+        title_elem = soup.find("h3") or soup.find("h2")
+        title = title_elem.get_text(strip=True) if title_elem else ""
+        if not title:
+            return False
+        for th in soup.find_all(["th", "td"]):
+            if "提出者" in th.get_text():
+                next_td = th.find_next_sibling("td")
+                if next_td:
+                    sponsors_text = next_td.get_text(strip=True)
+                break
 
-    # 提出者情報を抽出
-    sponsors_text = ""
-    for th in soup.find_all(["th", "td"]):
-        if "提出者" in th.get_text():
-            next_td = th.find_next_sibling("td")
-            if next_td:
-                sponsors_text = next_td.get_text(strip=True)
-            break
-
-    # billを検索して提出者を紐づけ
-    bill = db.query(Bill).filter_by(session_id=diet_session.id, title=title).first()
+    bill_query = db.query(Bill).filter_by(session_id=diet_session.id, title=title)
+    if bill_kind:
+        bill_query = bill_query.filter_by(bill_kind=bill_kind)
+    bill = bill_query.first()
     if not bill:
         return False
 
-    # 提出者をパース
-    if sponsors_text:
-        names = _parse_sponsor_names(sponsors_text)
-        for i, name in enumerate(names):
-            member = find_or_create_member(
-                db,
-                name=normalize_name(name),
-                chamber="representatives",
+    chamber = "councillors" if (bill_kind or bill.bill_kind) == "参法" else "representatives"
+    names = _parse_sponsor_names(sponsors_text)
+    for i, name in enumerate(names):
+        member = _find_member_flexible(db, name, chamber)
+        sponsor_type = "primary" if i == 0 else "co-sponsor"
+        existing = db.query(BillSponsor).filter_by(bill_id=bill.id, member_id=member.id).first()
+        if not existing:
+            db.add(
+                BillSponsor(bill_id=bill.id, member_id=member.id, sponsor_type=sponsor_type)
             )
-            sponsor_type = "primary" if i == 0 else "co-sponsor"
-
-            existing = db.query(BillSponsor).filter_by(bill_id=bill.id, member_id=member.id).first()
-            if not existing:
-                sponsor = BillSponsor(
-                    bill_id=bill.id,
-                    member_id=member.id,
-                    sponsor_type=sponsor_type,
-                )
-                db.add(sponsor)
 
     return True
 
 
-def _parse_sponsor_names(text: str) -> list[str]:
-    """提出者テキストから議員名リストを抽出する。"""
-    # 「内閣」などの場合はスキップ
-    if "内閣" in text:
-        return []
+def _find_member_flexible(db: Session, name: str, chamber: str):
+    """空白の有無を吸収して議員を探し、なければ作成する。
 
-    # 句読点やスペースで分割
-    names = re.split(r"[、，,\s　]+", text)
-    # 空文字列やノイズを除去
-    return [n.strip() for n in names if n.strip() and len(n.strip()) >= 2]
+    既存レコード (政党情報あり) を優先し、政党なしの重複レコードを作らない。
+    """
+    from app.models.member import Member
+
+    normalized = normalize_name(name)
+    member = db.query(Member).filter_by(name=normalized, chamber=chamber).first()
+    if member:
+        return member
+    squashed = normalized.replace(" ", "").replace("　", "")
+    for candidate in db.query(Member).filter_by(chamber=chamber).all():
+        if candidate.name.replace(" ", "").replace("　", "") == squashed:
+            return candidate
+    return find_or_create_member(db, name=normalized, chamber=chamber)
+
+
+def _parse_sponsor_names(text: str) -> list[str]:
+    """提出者一覧テキストから議員名リストを抽出する。
+
+    経過ページ形式: 「落合貴之君; 中野洋昌君; ...」
+    """
+    if not text or "内閣" in text:
+        return []
+    # 「○○君外四名」形式は筆頭のみ
+    text = re.sub(r"君外[一二三四五六七八九十\d]+名", "君", text)
+    names = re.split(r"[;；、，,　]+", text)
+    result = []
+    for n in names:
+        cleaned = n.strip().removesuffix("君").strip()
+        cleaned = re.sub(r"\s+", "", cleaned)
+        if len(cleaned) >= 2:
+            result.append(cleaned)
+    return result

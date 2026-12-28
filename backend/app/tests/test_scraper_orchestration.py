@@ -271,18 +271,19 @@ class TestScrапeBillsList:
 SHUGIIN_DETAIL_HTML = """
 <html><body>
 <table>
-<caption>閣法の一覧</caption>
-<tr><td>215</td><td>1</td><td>テスト法案A</td><td>成立</td></tr>
+<caption>衆法の一覧</caption>
+<tr><td>215</td><td>1</td><td>テスト法案A</td><td>成立</td>
+<td><a href="/internet/itdb_gian.nsf/html/gian/keika/ABC.htm">経過</a></td></tr>
 </table>
-<a href="/internet/itdb_gian.nsf/html/gian/honbun/houan/g21509001.htm">本文</a>
 </body></html>
 """
 
 SHUGIIN_BILL_DETAIL_HTML = """
 <html><body>
-<h3>テスト法案A</h3>
 <table>
-<tr><th>提出者</th><td>田中太郎、鈴木花子</td></tr>
+<tr><td>議案種類</td><td>衆法</td></tr>
+<tr><td>議案件名</td><td>テスト法案A</td></tr>
+<tr><td>議案提出者一覧</td><td>田中太郎君; 鈴木花子君</td></tr>
 </table>
 </body></html>
 """
@@ -297,7 +298,7 @@ class TestScrapeBillsDetail:
         s = DietSession(id=1, session_number=215, kind="通常")
         db.add(s)
         db.flush()
-        db.add(Bill(session_id=1, bill_kind="閣法", title="テスト法案A"))
+        db.add(Bill(session_id=1, bill_kind="衆法", title="テスト法案A"))
         db.commit()
 
         responses = [

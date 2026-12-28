@@ -288,27 +288,40 @@ class TestNormalizeStatus:
 
 
 class TestExtractBillLinks:
-    def test_honbun_links(self):
-        html = '<a href="honbun/kaiji213_1.htm">本文</a><a href="keika/kaiji213_1.htm">経過</a>'
+    """提出者一覧は経過 (keika) ページにあるため、衆法・参法の経過リンクを抽出する。"""
+
+    def _table(self, caption, href):
+        return (
+            f"<table><caption>{caption}</caption>"
+            f'<tr><td>221</td><td>1</td><td>法案</td><td>成立</td>'
+            f'<td><a href="{href}">経過</a></td></tr></table>'
+        )
+
+    def test_keika_links_member_bills_only(self):
+        html = (
+            self._table("衆法の一覧", "keika/a.htm")
+            + self._table("閣法の一覧", "keika/b.htm")
+            + '<a href="honbun/c.htm">本文</a>'
+        )
         soup = BeautifulSoup(html, "html.parser")
         links = _extract_bill_links(soup, "https://example.com/bills/list.htm")
         assert len(links) == 1
-        assert "honbun" in links[0]
+        assert "keika/a.htm" in links[0]
 
-    def test_text_honbun(self):
-        html = '<a href="detail.htm">本文</a>'
+    def test_sangiin_bill_links(self):
+        html = self._table("参法の一覧", "keika/a.htm")
         soup = BeautifulSoup(html, "html.parser")
         links = _extract_bill_links(soup, "https://example.com/")
         assert len(links) == 1
 
     def test_deduplication(self):
-        html = '<a href="honbun/a.htm">A</a><a href="honbun/a.htm">B</a>'
+        html = self._table("衆法の一覧", "keika/a.htm") + self._table("衆法の一覧", "keika/a.htm")
         soup = BeautifulSoup(html, "html.parser")
         links = _extract_bill_links(soup, "https://example.com/")
         assert len(links) == 1
 
     def test_relative_url_resolved(self):
-        html = '<a href="../honbun/a.htm">本文</a>'
+        html = self._table("衆法の一覧", "../keika/a.htm")
         soup = BeautifulSoup(html, "html.parser")
         links = _extract_bill_links(soup, "https://example.com/dir/list.htm")
         assert len(links) == 1

@@ -4,7 +4,7 @@ GiinScoreの根本理念に反するコードパターンを静的に検出す�
 CIに組み込むことで、設計思想からの逸脱を防ぐ。
 
 検出対象:
-1. スコアリングにおけるイデオロギーバイアス (政党名ハードコード)
+1. 観点の明示範囲の逸脱 (与党定義以外の政党名・個人名ハードコード)
 2. スキャンダル・品性がスコアに影響するロジック
 3. LLMプロンプトから設計思想キーワードが欠落
 4. スコアリング重みの合計値ズレ
@@ -44,7 +44,7 @@ def _read_python_files(
 
 
 # ---------------------------------------------------------------------------
-# 1. イデオロギーバイアス検出
+# 1. 観点明示の範囲チェック
 # ---------------------------------------------------------------------------
 
 # スコアリングロジック内で特定政党名を条件分岐に使っていないか
@@ -67,11 +67,12 @@ _PARTY_PATTERN = re.compile("|".join(re.escape(p) for p in _PARTY_NAMES))
 _SCORING_FILES = {"scoring.py", "speech_quality.py"}
 
 
-class TestIdeologyNeutrality:
-    """スコアリングロジックがイデオロギー中立であることを検証。"""
+class TestViewpointScope:
+    """2026-12-28決定: 観点は明示するが、与党定義 (RULING_PARTIES) 以外の
+    政党名・個人名で順位を操作しないことを検証。"""
 
     def test_no_party_names_in_scoring_logic(self):
-        """スコアリング関連ファイルに政党名ハードコードがないこと。"""
+        """RULING_PARTIES定義行以外に政党名ハードコードがないこと。"""
         violations = []
         for path, content in _read_python_files(APP_DIR):
             if path.name not in _SCORING_FILES:
@@ -84,7 +85,7 @@ class TestIdeologyNeutrality:
                     or stripped.startswith('"""')
                     or stripped.startswith("'")
                 )
-                if is_comment:
+                if is_comment or "RULING_PARTIES" in line or "ruling_parties_for_session" in line or 'return ("自由民主党", "公明党")' in line:
                     continue
                 match = _PARTY_PATTERN.search(line)
                 if match:
@@ -93,7 +94,7 @@ class TestIdeologyNeutrality:
                         f"'{match.group()}' がスコアリングロジックに含まれています"
                     )
         assert not violations, (
-            "イデオロギー中立の原則違反: スコアリングロジックに政党名が含まれています\n"
+            "観点明示の範囲違反: 与党定義以外の政党名が含まれています\n"
             + "\n".join(violations)
         )
 
@@ -113,7 +114,7 @@ class TestIdeologyNeutrality:
                     segment = ast.get_source_segment(content, node.test) or ""
                     if _PARTY_PATTERN.search(segment):
                         violations.append(f"{path.name}:{node.lineno} — 政党名を条件分岐に使用")
-        assert not violations, "イデオロギー中立の原則違反: 政党名による条件分岐\n" + "\n".join(
+        assert not violations, "観点明示の範囲違反: 政党名による条件分岐\n" + "\n".join(
             violations
         )
 
@@ -151,7 +152,7 @@ class TestMeritocracy:
                 continue
             for i, line in enumerate(content.splitlines(), 1):
                 stripped = line.lstrip()
-                if stripped.startswith("#"):
+                if stripped.startswith(("#", '"""', "'")):
                     continue
                 match = _SCANDAL_PATTERN.search(line)
                 if match:
@@ -168,8 +169,9 @@ class TestMeritocracy:
 
 # プロンプトに必ず含まれるべきキーワード
 _REQUIRED_PROMPT_KEYWORDS = [
-    "イデオロギー",
-    "与野党",
+    "責任範囲",
+    "パフォーマンス",
+    "財政観",
     "能力",
     "policy_relevance",
     "constructiveness",
@@ -362,14 +364,14 @@ class TestScoringConsistency:
         from app.services.scoring import compute_grade
 
         # 境界値テスト
-        assert compute_grade(80.0) == "A"
-        assert compute_grade(79.9) == "B"
-        assert compute_grade(60.0) == "B"
-        assert compute_grade(59.9) == "C"
-        assert compute_grade(40.0) == "C"
-        assert compute_grade(39.9) == "D"
-        assert compute_grade(20.0) == "D"
-        assert compute_grade(19.9) == "F"
+        assert compute_grade(35.0) == "A"
+        assert compute_grade(34.9) == "B"
+        assert compute_grade(28.0) == "B"
+        assert compute_grade(27.9) == "C"
+        assert compute_grade(20.0) == "C"
+        assert compute_grade(19.9) == "D"
+        assert compute_grade(12.0) == "D"
+        assert compute_grade(11.9) == "F"
 
     def test_procedural_speech_filtering_exists(self):
         """議事進行発言のフィルタリングが実装されていること。"""

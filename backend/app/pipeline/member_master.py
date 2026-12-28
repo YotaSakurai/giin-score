@@ -124,7 +124,7 @@ def _is_ruling_party(party: str | None) -> bool:
     """与党判定。partyには混合会派名（「自由民主党・無所属の会」等）も入りうるため包含判定。"""
     if not party:
         return False
-    return any(kw in party for kw in ("自由民主", "公明"))
+    return any(kw in party for kw in ("自由民主", "日本維新"))  # 2025-10以降の連立与党
 
 
 def find_or_create_member(

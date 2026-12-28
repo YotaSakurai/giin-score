@@ -96,11 +96,12 @@ class TestGuessRoleCategory:
 
     def test_ruling_junior(self):
         assert guess_role_category("", "自由民主党") == "ruling_junior"
-        assert guess_role_category("", "公明党") == "ruling_junior"
+        assert guess_role_category("", "日本維新の会") == "ruling_junior"  # 2025-10以降の連立与党
+        assert guess_role_category("", "公明党") == "opposition_junior"
 
     def test_opposition_senior(self):
         assert guess_role_category("幹事長", "立憲民主党") == "opposition_senior"
-        assert guess_role_category("代表", "日本維新の会") == "opposition_senior"
+        assert guess_role_category("代表", "国民民主党") == "opposition_senior"
 
     def test_opposition_junior(self):
         assert guess_role_category("", "立憲民主党") == "opposition_junior"

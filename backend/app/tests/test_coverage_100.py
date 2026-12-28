@@ -1440,7 +1440,7 @@ class TestMemberMasterRoleCategory:
         """野党非幹部 (role空)."""
         from app.pipeline.member_master import guess_role_category
 
-        result = guess_role_category("", "日本維新の会")
+        result = guess_role_category("", "立憲民主党")
         assert result == "opposition_junior"
 
     def test_ruling_junior_with_role(self, db: Session):

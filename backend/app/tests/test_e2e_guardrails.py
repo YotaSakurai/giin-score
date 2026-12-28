@@ -186,13 +186,13 @@ class TestScoringPipelineE2E:
         compute_scores_for_session(db, 215)
 
         for s in db.query(MemberScore).all():
-            if s.total >= 80:
+            if s.total >= 35:
                 expected = "A"
-            elif s.total >= 60:
+            elif s.total >= 28:
                 expected = "B"
-            elif s.total >= 40:
-                expected = "C"
             elif s.total >= 20:
+                expected = "C"
+            elif s.total >= 12:
                 expected = "D"
             else:
                 expected = "F"
@@ -202,53 +202,46 @@ class TestScoringPipelineE2E:
             )
 
     def test_total_equals_weighted_sum(self, db):
-        """総合スコアが重み付き合計と一致すること。"""
+        """総合スコアが欠測軸を除いた重み付き平均と一致すること。"""
         _seed_full_session(db)
         compute_scores_for_session(db, 215)
 
         for s in db.query(MemberScore).all():
+            missing = set((s.breakdown or {}).get("missing_axes", []))
+            axes = {
+                "legislative_activity": s.legislative_activity,
+                "voting_behavior": s.voting_behavior,
+                "policy_influence": s.policy_influence,
+                "transparency": s.transparency,
+                "question_quality": s.question_quality,
+            }
+            weight_sum = sum(w for axis, w in DEFAULT_WEIGHTS.items() if axis not in missing)
             expected = round(
-                s.legislative_activity * DEFAULT_WEIGHTS["legislative_activity"]
-                + s.voting_behavior * DEFAULT_WEIGHTS["voting_behavior"]
-                + s.policy_influence * DEFAULT_WEIGHTS["policy_influence"]
-                + s.transparency * DEFAULT_WEIGHTS["transparency"]
-                + s.question_quality * DEFAULT_WEIGHTS["question_quality"],
+                sum(axes[axis] * DEFAULT_WEIGHTS[axis] for axis in axes if axis not in missing)
+                / weight_sum,
                 1,
             )
-            assert abs(s.total - expected) < 0.2, (
+            # 居眠りペナルティがある場合はその分下がる
+            penalty = ((s.breakdown or {}).get("sleeping_penalty") or {}).get(
+                "penalty_applied", 0
+            )
+            assert abs(s.total - max(0.0, expected - penalty)) < 0.2, (
                 f"member_id={s.member_id}: total={s.total} != weighted_sum={expected}"
             )
 
-    def test_normalization_produces_full_range(self, db):
-        """正規化がグループ内で0-100の範囲を使い切ること。
-
-        正規化はchamber × role_categoryグループ内で行われる。
-        同点がない軸では、グループ内の最低=0.0、最高=100.0になるべき。
-        """
+    def test_absolute_scale_not_forced_to_full_range(self, db):
+        """絶対尺度: グループ内最高でも100に張り付かず、実績なしは低得点。"""
         _seed_full_session(db)
         compute_scores_for_session(db, 215)
 
         scores = db.query(MemberScore).all()
-        # chamber × role_category でグループ分け
-        members = {m.id: m for m in db.query(Member).all()}
-        groups: dict[tuple, list[MemberScore]] = {}
+        assert scores
+        # パーセンタイル時代のような「最高=100」への張り付きがない
+        assert max(s.legislative_activity for s in scores) < 100.0
+        assert all(0.0 <= s.total <= 100.0 for s in scores)
+        # breakdownに方式バージョンと欠測軸が記録される
         for s in scores:
-            m = members[s.member_id]
-            key = (m.chamber, m.role_category or "unknown")
-            groups.setdefault(key, []).append(s)
-
-        for group_key, group_scores in groups.items():
-            if len(group_scores) < 2:
-                continue
-            # legislative_activity はraw scoreに差があるはず
-            la_values = [s.legislative_activity for s in group_scores]
-            la_raw = [s.legislative_activity_raw for s in group_scores]
-            # rawに差がある場合、0.0と100.0が含まれるべき
-            if len(set(la_raw)) == len(la_raw):
-                assert 0.0 in la_values, f"{group_key} legislative_activity: 最低ランク0.0がない"
-                assert 100.0 in la_values, (
-                    f"{group_key} legislative_activity: 最高ランク100.0がない"
-                )
+            assert (s.breakdown or {}).get("scoring_version") == "v2.0"
 
     def test_same_raw_scores_get_same_normalized(self, db):
         """同じraw scoreの議員は同じ正規化スコアを得ること（公平性）。"""

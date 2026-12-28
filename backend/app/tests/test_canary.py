@@ -193,13 +193,13 @@ class TestCanaryScoring:
     def test_weighted_calculation_correct(self):
         """非均一スコアで重み計算が正しいこと。"""
         scores = {
-            "legislative_activity": 80.0,  # × 0.25 = 20.0
-            "voting_behavior": 60.0,  # × 0.20 = 12.0
-            "policy_influence": 100.0,  # × 0.20 = 20.0
-            "transparency": 40.0,  # × 0.15 = 6.0
+            "legislative_activity": 80.0,  # × 0.30 = 24.0
+            "voting_behavior": 60.0,  # × 0.15 = 9.0
+            "policy_influence": 100.0,  # × 0.25 = 25.0
+            "transparency": 40.0,  # × 0.10 = 4.0
             "question_quality": 70.0,  # × 0.20 = 14.0
         }
-        expected = 20.0 + 12.0 + 20.0 + 6.0 + 14.0  # = 72.0
+        expected = 24.0 + 9.0 + 25.0 + 4.0 + 14.0  # = 76.0
         total = compute_total(scores)
         assert total == expected
 
@@ -229,14 +229,14 @@ class TestCanaryGrade:
         "score, expected_grade",
         [
             (100.0, "A"),
-            (80.0, "A"),
-            (79.99, "B"),
-            (60.0, "B"),
-            (59.99, "C"),
-            (40.0, "C"),
-            (39.99, "D"),
-            (20.0, "D"),
-            (19.99, "F"),
+            (35.0, "A"),
+            (34.99, "B"),
+            (28.0, "B"),
+            (27.99, "C"),
+            (20.0, "C"),
+            (19.99, "D"),
+            (12.0, "D"),
+            (11.99, "F"),
             (0.0, "F"),
         ],
     )
@@ -249,7 +249,7 @@ class TestCanaryGrade:
     def test_grade_ordering(self):
         """グレードの順序が A > B > C > D > F であること。"""
         grades = ["A", "B", "C", "D", "F"]
-        thresholds = [80, 60, 40, 20, 0]
+        thresholds = [35, 28, 20, 12, 0]
         for grade, threshold in zip(grades, thresholds):
             assert compute_grade(float(threshold)) == grade
 

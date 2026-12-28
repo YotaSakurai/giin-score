@@ -215,7 +215,7 @@ export function ScoreBreakdown({ breakdown, scores }: ScoreBreakdownProps) {
       <CardHeader>
         <CardTitle className="text-base">スコア内訳</CardTitle>
         <p className="text-xs text-muted-foreground">
-          各スコアはグループ内パーセンタイルランク（0-100）で正規化されています
+          各スコアは絶対尺度（飽和型）です。内訳の点数は各軸への寄与を示します
         </p>
       </CardHeader>
       <CardContent className="space-y-5">

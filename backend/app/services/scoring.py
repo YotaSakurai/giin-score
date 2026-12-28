@@ -1,10 +1,18 @@
-"""スコアリングエンジン
+"""スコアリングエンジン v2 (2026-12-28)
 
-5軸スコア (立法活動/投票行動/政策影響力/透明性/質問品質) を算出し、
-パーセンタイルランクで正規化する。
+5軸スコア (立法活動/投票行動/政策影響力/透明性/質問品質) を
+絶対尺度 (飽和型スケーリング) で算出する。比較群内パーセンタイルは廃止:
+実績がほぼ無い軸はほぼ0点になり、短い発言の積み上げや
+「比較群の大半が0」による水増しで高得点にはならない。
+
+観点 (CLAUDE.md 参照): 国力・国民生活の向上と質疑時間の生産性を核に、
+政府・与党の立法成果 (成立閣法) と閣法への賛成を上限付きで評価し、
+パフォーマンス追及は質問品質の建設性・国益で減点する。
+個人名・政党名による直接の順位操作はしない (行動ベースのみ)。
 """
 
 import logging
+import math
 from collections import defaultdict
 
 from sqlalchemy import func
@@ -25,13 +33,107 @@ from app.models.written_question import WrittenQuestion
 
 logger = logging.getLogger(__name__)
 
+SCORING_VERSION = "v2.0"
+
 DEFAULT_WEIGHTS = {
-    "legislative_activity": 0.25,
-    "voting_behavior": 0.20,
-    "policy_influence": 0.20,
-    "transparency": 0.15,
+    "legislative_activity": 0.30,
+    "voting_behavior": 0.15,
+    "policy_influence": 0.25,
+    "transparency": 0.10,
     "question_quality": 0.20,
 }
+
+# 連立与党 (会期別)。成立閣法の成果配分に使う。
+# 218回以前: 自公連立 / 219回以降 (2025年10月〜): 自民・維新連立
+RULING_PARTIES = ("自由民主党", "日本維新の会")
+
+
+def ruling_parties_for_session(session_number: int | None) -> tuple[str, ...]:
+    if session_number is not None and session_number <= 218:
+        return ("自由民主党", "公明党")
+    return RULING_PARTIES
+
+AXES = [
+    "legislative_activity",
+    "voting_behavior",
+    "policy_influence",
+    "transparency",
+    "question_quality",
+]
+
+
+def _sat(x: float, k: float, cap: float) -> float:
+    """飽和型スケーリング: x=0で0点、xが増えるほどcapに漸近する。"""
+    if x <= 0:
+        return 0.0
+    return cap * (1 - math.exp(-x / k))
+
+
+def _clamp(x: float, lo: float = 0.0, hi: float = 100.0) -> float:
+    return max(lo, min(hi, x))
+
+
+def quality_axis_from_subscores(
+    policy_relevance: float,
+    constructiveness: float,
+    expertise: float,
+    national_interest: float,
+    analyzed_count: int,
+) -> tuple[float | None, float]:
+    """質問品質の絶対尺度化。
+
+    建設性 (前提・責任範囲の正しさ、対案の有無) と国益を重くする再重み付け。
+    分析数が少ない議員は50へ縮小し、軸は (値-40)*1.6 で中心化する
+    (旧ルーブリックの平均67点がそのまま軸点になる水増しを防ぐ)。
+    分析5件未満は欠測 (None) として総合から除外する。
+    """
+    reweighted = (
+        0.20 * policy_relevance
+        + 0.35 * constructiveness
+        + 0.15 * expertise
+        + 0.30 * national_interest
+    )
+    if analyzed_count < 5:
+        return None, reweighted
+    shrunk = 50 + (reweighted - 50) * analyzed_count / (analyzed_count + 15)
+    return round(_clamp((shrunk - 40) * 1.6), 1), shrunk
+
+
+def voting_axis(participation_rate: float, cabinet_aye_rate: float) -> float:
+    """投票軸: 参加率と閣法賛成率を中心化して評価する。
+
+    参加率90%・閣法賛成80%で50点。閣法への反対が多いほど下がり、
+    全会一致に近い参加・賛成で80点前後になる (上限は式の性質上100)。
+    投票記録が構造的に無い院 (衆議院) は呼び出し側で欠測扱いにする。
+    """
+    return round(_clamp(50 + (participation_rate - 90) * 2 + (cabinet_aye_rate - 80) * 0.5), 1)
+
+
+def government_policy_points(
+    party: str | None,
+    role_category: str | None,
+    enacted_cabinet_weighted: float,
+    effective_speech: float,
+    session_number: int | None = None,
+) -> float:
+    """成立閣法の成果配分 (政策影響力軸の内訳、上限付き)。
+
+    閣僚 (与党所属のみ。旧政権の閣僚ロール残存を除く) は上限70、
+    与党一般議員は上限35。個人の活動量 (実効発言量) で按分し、
+    何もしていない議員が満額を受け取ることはない。
+    """
+    if enacted_cabinet_weighted <= 0 or not party:
+        return 0.0
+    ruling = ruling_parties_for_session(session_number)
+    if role_category == "cabinet" and any(kw in party for kw in ruling):
+        cap = 70.0
+    elif any(kw in party for kw in ruling):
+        cap = 35.0
+    else:
+        return 0.0
+    activity_factor = 0.3 + 0.7 * (1 - math.exp(-effective_speech / 30)) if effective_speech > 0 else 0.3
+    return round(_sat(enacted_cabinet_weighted, 12, cap) * activity_factor, 1)
+
 
 SPEECH_DENSITY_BASELINE = 3000  # 基準文字数/回
 DENSITY_CAP = 2.0
@@ -54,6 +156,10 @@ def _get_active_weights(db: Session) -> tuple[dict, str | None]:
     if not active:
         logger.info("No active weight version in DB, using DEFAULT_WEIGHTS")
         return DEFAULT_WEIGHTS, None
+    if active.version == "v1.0":
+        # v1 (パーセンタイル時代) の重みはv2絶対尺度では使わない
+        logger.info("Legacy v1.0 weights in DB ignored, using v2 DEFAULT_WEIGHTS")
+        return DEFAULT_WEIGHTS, SCORING_VERSION
 
     weights = {
         "legislative_activity": active.legislative_activity,
@@ -74,25 +180,38 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
         return 0
 
     # 会期内に活動実績（発言/投票/法案発議/質問主意書）のある議員のみ対象。
-    # 在籍していない会期のスコアが付くのを防ぐ（当選前・引退後・名前だけの重複レコード等）
-    active_ids = _get_active_member_ids(db, diet_session)
-    if not active_ids:
+    # さらに政党情報のあるレコードに限る: 政党なしの大半は政府参考人・
+    # 参考人・官僚であり、議員ランキングに混入していた (2026-12-28診断)。
+    # 同一人物が衆参両方のレコードを持つ場合は活動量の多い方だけ残す。
+    activity_counts = _get_active_member_ids(db, diet_session)
+    if not activity_counts:
         logger.warning(f"No active members found for session {session_number}")
         return 0
 
-    members = db.query(Member).filter(Member.id.in_(active_ids)).all()
+    candidates = (
+        db.query(Member)
+        .filter(Member.id.in_(activity_counts.keys()), Member.party.isnot(None))
+        .all()
+    )
+    by_name: dict[str, Member] = {}
+    for member in candidates:
+        current = by_name.get(member.name)
+        if current is None or activity_counts[member.id] > activity_counts[current.id]:
+            by_name[member.name] = member
+    members = list(by_name.values())
+    population_ids = {m.id for m in members}
 
-    # 活動実績のない議員の既存スコアを削除（表示もさせない）
+    # 対象外 (活動なし・政党なし・重複レコード) の既存スコアを削除
     stale = (
         db.query(MemberScore)
         .filter(
             MemberScore.session_id == diet_session.id,
-            MemberScore.member_id.notin_(active_ids),
+            MemberScore.member_id.notin_(population_ids),
         )
         .delete(synchronize_session=False)
     )
     if stale:
-        logger.info(f"Deleted {stale} stale scores (inactive members) for session {session_number}")
+        logger.info(f"Deleted {stale} stale scores (out of population) for session {session_number}")
 
     logger.info(f"Computing scores for {len(members)} members in session {session_number}")
 
@@ -108,31 +227,23 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
     # Phase 0.7: 政治資金データの一括取得
     fund_data = _compute_fund_data_bulk(db)
 
-    # Phase 1: raw スコア算出
+    # Phase 0.8: 成立閣法の重み合計 (政府成果配分の原資)
+    enacted_cabinet_weighted = _enacted_cabinet_weighted(db, diet_session)
+
+    # Phase 1: 絶対尺度の軸スコア算出 (欠測軸は None)
     raw_scores: dict[int, dict] = {}
     for member in members:
-        raw = _compute_raw_scores(db, member, diet_session, quality_scores, fund_data)
-        raw_scores[member.id] = raw
-
-    # Phase 2: パーセンタイルランク正規化 (比較群: chamber × role_category)
-    groups: dict[tuple, list[int]] = defaultdict(list)
-    for member in members:
-        key = (member.chamber, member.role_category or "unknown")
-        groups[key].append(member.id)
-
-    normalized_scores: dict[int, dict] = {}
-    for group_key, member_ids in groups.items():
-        _normalize_group(raw_scores, member_ids, normalized_scores)
+        raw_scores[member.id] = _compute_raw_scores(
+            db, member, diet_session, quality_scores, fund_data, enacted_cabinet_weighted
+        )
 
     # Phase 3: 総合スコア算出 + DB保存
     count = 0
     for member in members:
         mid = member.id
-        if mid not in normalized_scores:
-            continue
-
-        raw = raw_scores[mid]
-        norm = normalized_scores[mid]
+        result = raw_scores[mid]
+        raw = result["raw"]
+        norm = result["axes"]
 
         total = compute_total(norm, weights)
 
@@ -150,7 +261,10 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
             breakdown_sleeping = None
 
         grade = compute_grade(total)
-        breakdown = raw.get("breakdown", {})
+        breakdown = result.get("breakdown", {})
+        breakdown["scoring_version"] = SCORING_VERSION
+        breakdown["weights"] = weights
+        breakdown["missing_axes"] = [axis for axis in AXES if norm.get(axis) is None]
         if breakdown_sleeping:
             breakdown["sleeping_penalty"] = breakdown_sleeping
 
@@ -172,13 +286,13 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
             prev_question_quality=existing.question_quality if existing else None,
             new_total=total,
             new_grade=grade,
-            new_legislative_activity=norm["legislative_activity"],
-            new_voting_behavior=norm["voting_behavior"],
-            new_policy_influence=norm["policy_influence"],
-            new_transparency=norm["transparency"],
-            new_question_quality=norm["question_quality"],
+            new_legislative_activity=norm["legislative_activity"] or 0.0,
+            new_voting_behavior=norm["voting_behavior"] or 0.0,
+            new_policy_influence=norm["policy_influence"] or 0.0,
+            new_transparency=norm["transparency"] or 0.0,
+            new_question_quality=norm["question_quality"] or 0.0,
             diff_total=round(total - existing.total, 1) if existing else 0.0,
-            reason="scheduled_pipeline",
+            reason="scoring_v2_absolute",
             weights_version=weights_version,
         )
         db.add(audit)
@@ -189,11 +303,11 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
             existing.policy_influence_raw = raw["policy_influence"]
             existing.transparency_raw = raw["transparency"]
             existing.question_quality_raw = raw["question_quality"]
-            existing.legislative_activity = norm["legislative_activity"]
-            existing.voting_behavior = norm["voting_behavior"]
-            existing.policy_influence = norm["policy_influence"]
-            existing.transparency = norm["transparency"]
-            existing.question_quality = norm["question_quality"]
+            existing.legislative_activity = norm["legislative_activity"] or 0.0
+            existing.voting_behavior = norm["voting_behavior"] or 0.0
+            existing.policy_influence = norm["policy_influence"] or 0.0
+            existing.transparency = norm["transparency"] or 0.0
+            existing.question_quality = norm["question_quality"] or 0.0
             existing.total = total
             existing.grade = grade
             existing.breakdown = breakdown
@@ -206,11 +320,11 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
                 policy_influence_raw=raw["policy_influence"],
                 transparency_raw=raw["transparency"],
                 question_quality_raw=raw["question_quality"],
-                legislative_activity=norm["legislative_activity"],
-                voting_behavior=norm["voting_behavior"],
-                policy_influence=norm["policy_influence"],
-                transparency=norm["transparency"],
-                question_quality=norm["question_quality"],
+                legislative_activity=norm["legislative_activity"] or 0.0,
+                voting_behavior=norm["voting_behavior"] or 0.0,
+                policy_influence=norm["policy_influence"] or 0.0,
+                transparency=norm["transparency"] or 0.0,
+                question_quality=norm["question_quality"] or 0.0,
                 total=total,
                 grade=grade,
                 breakdown=breakdown,
@@ -223,72 +337,101 @@ def compute_scores_for_session(db: Session, session_number: int) -> int:
     return count
 
 
-def _get_active_member_ids(db: Session, session: DietSession) -> set[int]:
-    """会期内に活動実績のある議員IDを返す。
+def _get_active_member_ids(db: Session, session: DietSession) -> dict[int, int]:
+    """会期内に活動実績のある議員IDと活動件数を返す。
 
     活動実績 = 発言・投票・法案発議・質問主意書のいずれか。
+    件数は同一人物の衆参重複レコードの代表選定に使う。
     """
-    ids: set[int] = set()
+    counts: dict[int, int] = defaultdict(int)
 
-    speech_ids = (
-        db.query(Speech.member_id)
+    for member_id, cnt in (
+        db.query(Speech.member_id, func.count(Speech.id))
         .filter(Speech.session_id == session.id, Speech.member_id.isnot(None))
-        .distinct()
+        .group_by(Speech.member_id)
         .all()
-    )
-    ids.update(row[0] for row in speech_ids)
+    ):
+        counts[member_id] += cnt
 
-    vote_ids = (
-        db.query(VoteRecord.member_id)
+    for member_id, cnt in (
+        db.query(VoteRecord.member_id, func.count(VoteRecord.id))
         .join(VoteResult)
         .join(Bill)
         .filter(Bill.session_id == session.id)
-        .distinct()
+        .group_by(VoteRecord.member_id)
         .all()
-    )
-    ids.update(row[0] for row in vote_ids)
+    ):
+        counts[member_id] += cnt
 
-    sponsor_ids = (
-        db.query(BillSponsor.member_id)
+    for member_id, cnt in (
+        db.query(BillSponsor.member_id, func.count(BillSponsor.id))
         .join(Bill)
         .filter(Bill.session_id == session.id)
-        .distinct()
+        .group_by(BillSponsor.member_id)
         .all()
-    )
-    ids.update(row[0] for row in sponsor_ids)
+    ):
+        counts[member_id] += cnt
 
-    wq_ids = (
-        db.query(WrittenQuestion.member_id)
+    for member_id, cnt in (
+        db.query(WrittenQuestion.member_id, func.count(WrittenQuestion.id))
         .filter(WrittenQuestion.session_id == session.id, WrittenQuestion.member_id.isnot(None))
-        .distinct()
+        .group_by(WrittenQuestion.member_id)
+        .all()
+    ):
+        counts[member_id] += cnt
+
+    counts.pop(None, None)
+    return dict(counts)
+
+
+def _enacted_cabinet_weighted(db: Session, session: DietSession) -> float:
+    """会期内に成立した閣法の重み合計を返す。"""
+    bills = (
+        db.query(Bill)
+        .filter(
+            Bill.session_id == session.id,
+            Bill.proposer_type == "cabinet",
+            Bill.result.ilike("%成立%"),
+        )
         .all()
     )
-    ids.update(row[0] for row in wq_ids)
-
-    ids.discard(None)
-    return ids
+    return round(sum(_bill_kind_weight(b.title, b.bill_kind) for b in bills), 2)
 
 
 def _compute_raw_scores(
     db: Session,
     member: Member,
     session: DietSession,
-    quality_scores: dict[int, tuple[float, int]] | None = None,
+    quality_scores: dict | None = None,
     fund_data: dict[int, dict] | None = None,
+    enacted_cabinet_weighted: float = 0.0,
 ) -> dict:
-    """個別議員のraw スコアを算出する。"""
-    las_raw, las_breakdown = _compute_legislative_activity(db, member, session)
-    vbs_raw, vbs_breakdown = _compute_voting_behavior(db, member, session)
-    pis_raw, pis_breakdown = _compute_policy_influence(db, member, session)
-    ts_raw, ts_breakdown = _compute_transparency(db, member, session, fund_data)
-    qq_raw, qq_breakdown = _compute_question_quality(member, quality_scores)
+    """個別議員の軸スコア (絶対尺度、欠測はNone) とraw入力値を算出する。"""
+    qq_axis, qq_raw, qq_breakdown = _compute_question_quality(member, quality_scores)
+    las_axis, las_raw, las_breakdown = _compute_legislative_activity(
+        db, member, session, qq_breakdown
+    )
+    vbs_axis, vbs_raw, vbs_breakdown = _compute_voting_behavior(db, member, session)
+    pis_axis, pis_raw, pis_breakdown = _compute_policy_influence(
+        db, member, session, enacted_cabinet_weighted, las_breakdown["effective_speech"]
+    )
+    ts_axis, ts_raw, ts_breakdown = _compute_transparency(db, member, session, fund_data)
 
     return {
-        "legislative_activity": las_raw,
-        "voting_behavior": vbs_raw,
-        "policy_influence": pis_raw,
-        "transparency": ts_raw,
-        "question_quality": qq_raw,
+        "axes": {
+            "legislative_activity": las_axis,
+            "voting_behavior": vbs_axis,
+            "policy_influence": pis_axis,
+            "transparency": ts_axis,
+            "question_quality": qq_axis,
+        },
+        "raw": {
+            "legislative_activity": las_raw,
+            "voting_behavior": vbs_raw,
+            "policy_influence": pis_raw,
+            "transparency": ts_raw,
+            "question_quality": qq_raw,
+        },
         "breakdown": {
             "legislative_activity": las_breakdown,
             "voting_behavior": vbs_breakdown,
@@ -303,8 +446,14 @@ def _compute_legislative_activity(
     db: Session,
     member: Member,
     session: DietSession,
-) -> tuple[float, dict]:
-    """立法活動スコア (LAS)"""
+    quality_breakdown: dict | None = None,
+) -> tuple[float, float, dict]:
+    """立法活動スコア (LAS) 絶対尺度。
+
+    法案発議 (上限30) + 質問品質で重み付けした実効発言 (上限55、
+    閣僚・委員長は答弁が職務のため上限25) + 質問主意書 (上限8)。
+    実効発言は1発言あたり1200字で頭打ちにし、短い発言の積み上げを抑える。
+    """
     # 法案発議
     sponsorships = (
         db.query(BillSponsor)
@@ -350,11 +499,18 @@ def _compute_legislative_activity(
     speech_count = len(speeches)
     total_chars = sum(s.speech_chars for s in speeches)
     avg_chars = total_chars / speech_count if speech_count > 0 else 0
+    effective_speech = sum(min(s.speech_chars, 1200) for s in speeches) / 1500
 
-    density_factor = (
-        min(avg_chars / SPEECH_DENSITY_BASELINE, DENSITY_CAP) if speech_count > 0 else 0
-    )
-    speech_score = speech_count * density_factor
+    quality_value = (quality_breakdown or {}).get("reweighted_quality")
+    if quality_value:
+        quality_multiplier = (quality_value / 100) ** 2
+    elif member.role_category in ("cabinet", "chair"):
+        quality_multiplier = 0.35
+    else:
+        quality_multiplier = 0.5
+    speech_cap = 25.0 if member.role_category in ("cabinet", "chair") else 55.0
+    speech_points = _sat(effective_speech * quality_multiplier, 18, speech_cap)
+    bill_points = _sat(bill_score, 2, 30)
 
     # 質問主意書
     wq_count = (
@@ -374,24 +530,28 @@ def _compute_legislative_activity(
         )
         .scalar()
     ) or 0
-    wq_score = wq_count * 0.5
+    wq_points = _sat(wq_count, 4, 8)
 
-    las_raw = bill_score + speech_score + wq_score
+    axis = round(min(100.0, bill_points + speech_points + wq_points), 1)
+    las_raw = round(bill_score + effective_speech * quality_multiplier, 2)
 
     breakdown = {
-        "bill_score": round(bill_score, 2),
-        "committee_score": round(speech_score, 2),
-        "written_questions_score": round(wq_score, 2),
+        "axis_score": axis,
+        "bill_points": round(bill_points, 1),
+        "bill_weight_sum": round(bill_score, 2),
+        "speech_points": round(speech_points, 1),
+        "effective_speech": round(effective_speech, 2),
+        "quality_multiplier": round(quality_multiplier, 3),
+        "written_questions_points": round(wq_points, 1),
         "bills_sponsored": bills_sponsored,
         "speech_count": speech_count,
         "total_speech_chars": total_chars,
         "avg_speech_chars": round(avg_chars, 0),
-        "density_factor": round(density_factor, 2),
         "written_questions": wq_count,
         "written_questions_answered": wq_answered,
     }
 
-    return las_raw, breakdown
+    return axis, las_raw, breakdown
 
 
 def _sponsor_weight(sponsor_type: str, co_count: int) -> float:
@@ -407,13 +567,16 @@ def _sponsor_weight(sponsor_type: str, co_count: int) -> float:
 
 def _compute_voting_behavior(
     db: Session, member: Member, session: DietSession
-) -> tuple[float, dict]:
-    """投票行動スコア (VBS)"""
-    # この議員の投票記録
+) -> tuple[float | None, float, dict]:
+    """投票行動スコア (VBS) 絶対尺度。
+
+    参加率と閣法賛成率を中心化して評価する (voting_axis)。
+    投票記録が構造的に無い院・会期は欠測 (None) とし、総合から除外する。
+    """
     records = (
-        db.query(VoteRecord)
-        .join(VoteResult)
-        .join(Bill)
+        db.query(VoteRecord, Bill)
+        .join(VoteResult, VoteRecord.vote_result_id == VoteResult.id)
+        .join(Bill, VoteResult.bill_id == Bill.id)
         .filter(
             VoteRecord.member_id == member.id,
             Bill.session_id == session.id,
@@ -421,7 +584,6 @@ def _compute_voting_behavior(
         .all()
     )
 
-    # 投票機会（同じ院の全投票結果数）
     vote_opportunities = (
         db.query(func.count(VoteResult.id))
         .join(Bill)
@@ -433,46 +595,59 @@ def _compute_voting_behavior(
     ) or 0
 
     if vote_opportunities == 0:
-        return 0.0, {
+        return None, 0.0, {
+            "missing": True,
+            "reason": "no_vote_records_for_chamber",
             "votes_cast": 0,
             "vote_opportunities": 0,
             "participation_rate": 0.0,
         }
 
-    # 棄権は参加カウント、欠席は非参加
-    votes_cast = sum(1 for r in records if r.vote != "absent")
+    votes = [r.vote for r, _ in records]
+    votes_cast = sum(1 for v in votes if v != "absent")
     participation_rate = votes_cast / vote_opportunities * 100
+    aye_count = votes.count("aye")
+    nay_count = votes.count("nay")
+    abstain_count = votes.count("abstain")
+    absent_count = votes.count("absent")
 
-    # 投票内容の比率（将来の党議拘束分析の準備）
-    aye_count = sum(1 for r in records if r.vote == "aye")
-    nay_count = sum(1 for r in records if r.vote == "nay")
-    abstain_count = sum(1 for r in records if r.vote == "abstain")
-    absent_count = sum(1 for r in records if r.vote == "absent")
-    total_records = len(records)
+    cabinet_aye = sum(1 for r, b in records if b.proposer_type == "cabinet" and r.vote == "aye")
+    cabinet_nay = sum(1 for r, b in records if b.proposer_type == "cabinet" and r.vote == "nay")
+    cabinet_aye_rate = (
+        cabinet_aye / (cabinet_aye + cabinet_nay) * 100
+        if (cabinet_aye + cabinet_nay) > 0
+        else 80.0
+    )
 
-    aye_rate = (aye_count / total_records * 100) if total_records > 0 else 0.0
-    nay_rate = (nay_count / total_records * 100) if total_records > 0 else 0.0
-
+    axis = voting_axis(participation_rate, cabinet_aye_rate)
     breakdown = {
+        "axis_score": axis,
         "votes_cast": votes_cast,
         "vote_opportunities": vote_opportunities,
         "participation_rate": round(participation_rate, 1),
+        "cabinet_aye": cabinet_aye,
+        "cabinet_nay": cabinet_nay,
+        "cabinet_aye_rate": round(cabinet_aye_rate, 1),
         "absent_count": absent_count,
         "abstain_count": abstain_count,
         "aye_count": aye_count,
         "nay_count": nay_count,
-        "aye_rate": round(aye_rate, 1),
-        "nay_rate": round(nay_rate, 1),
     }
-
-    return participation_rate, breakdown
+    return axis, round(participation_rate, 1), breakdown
 
 
 def _compute_policy_influence(
-    db: Session, member: Member, session: DietSession
-) -> tuple[float, dict]:
-    """政策影響力スコア (PIS)"""
-    # 発議した成立法案
+    db: Session,
+    member: Member,
+    session: DietSession,
+    enacted_cabinet_weighted: float = 0.0,
+    effective_speech: float = 0.0,
+) -> tuple[float, float, dict]:
+    """政策影響力スコア (PIS) 絶対尺度。
+
+    本人発議の成立法案 (上限70) + 答弁付き質問主意書 (上限20、量産抑制)
+    + 成立閣法の政府成果配分 (閣僚上限70/与党一般上限35、活動量按分)。
+    """
     enacted_sponsorships = (
         db.query(BillSponsor)
         .join(Bill)
@@ -484,21 +659,17 @@ def _compute_policy_influence(
         .all()
     )
 
-    enacted_score = 0.0
+    enacted_weight = 0.0
     enacted_bills = []
     for sp in enacted_sponsorships:
         bill = sp.bill
         kind_weight = _bill_kind_weight(bill.title, bill.bill_kind)
-        enacted_score += kind_weight
+        enacted_weight += kind_weight
         enacted_bills.append(
-            {
-                "bill_id": bill.id,
-                "title": bill.title,
-                "kind_weight": kind_weight,
-            }
+            {"bill_id": bill.id, "title": bill.title, "kind_weight": kind_weight}
         )
+    enacted_points = _sat(enacted_weight, 1.5, 70)
 
-    # 質問主意書（答弁ありは政策対話の成果）
     wq_answered_count = (
         db.query(func.count(WrittenQuestion.id))
         .filter(
@@ -508,20 +679,30 @@ def _compute_policy_influence(
         )
         .scalar()
     ) or 0
-    # 答弁付き質問主意書1件 = 0.3ポイント
-    wq_influence = wq_answered_count * 0.3
+    wq_points = _sat(wq_answered_count, 8, 20)
 
-    pis_raw = enacted_score + wq_influence
+    gov_points = government_policy_points(
+        member.party,
+        member.role_category,
+        enacted_cabinet_weighted,
+        effective_speech,
+        session.session_number,
+    )
 
+    axis = round(min(100.0, enacted_points + wq_points + gov_points), 1)
+    pis_raw = round(enacted_weight + wq_answered_count * 0.3, 2)
     breakdown = {
+        "axis_score": axis,
         "enacted_bills": enacted_bills,
-        "enacted_score": round(enacted_score, 2),
+        "enacted_points": round(enacted_points, 1),
+        "enacted_weight": round(enacted_weight, 2),
         "enacted_count": len(enacted_bills),
         "written_questions_answered": wq_answered_count,
-        "written_questions_influence": round(wq_influence, 2),
+        "written_questions_points": round(wq_points, 1),
+        "government_points": gov_points,
+        "enacted_cabinet_weighted": enacted_cabinet_weighted,
     }
-
-    return pis_raw, breakdown
+    return axis, pis_raw, breakdown
 
 
 def _bill_kind_weight(title: str, bill_kind: str) -> float:
@@ -556,7 +737,7 @@ def _compute_transparency(
     member: Member,
     session: DietSession,
     fund_data: dict[int, dict] | None = None,
-) -> tuple[float, dict]:
+) -> tuple[float, float, dict]:
     """透明性スコア (TS) - 多様な委員会への参加率 + 政治資金の透明性
 
     1. 活動多様性: 発言した会議の種類の広さ（0-100）
@@ -598,22 +779,22 @@ def _compute_transparency(
             "fund_transparency_score": round(fund_score, 1),
         }
 
-    # 政治資金データがある場合のみブレンド
-    if fund_data and member.id in fund_data:
-        ts_raw = (
-            diversity_rate * (1 - FUND_TRANSPARENCY_WEIGHT) + fund_score * FUND_TRANSPARENCY_WEIGHT
-        )
-    else:
-        ts_raw = diversity_rate
+    # 絶対尺度: 参加会議の多様性 (上限60) + 政治資金透明性 (上限40)
+    meeting_points = _sat(member_meetings, 5, 60)
+    fund_points = fund_score * 0.4 if (fund_data and member.id in fund_data) else 0.0
+    axis = round(min(100.0, meeting_points + fund_points), 1)
 
     breakdown = {
+        "axis_score": axis,
+        "meeting_points": round(meeting_points, 1),
+        "fund_points": round(fund_points, 1),
         "member_meetings": member_meetings,
         "total_meetings": total_meetings,
         "diversity_rate": round(diversity_rate, 1),
         **fund_breakdown,
     }
 
-    return ts_raw, breakdown
+    return axis, float(member_meetings), breakdown
 
 
 def _compute_sleeping_penalties_bulk(db: Session, session: DietSession) -> dict[int, dict]:
@@ -653,24 +834,34 @@ def _compute_sleeping_penalties_bulk(db: Session, session: DietSession) -> dict[
         return {}
 
 
-def _compute_quality_scores_bulk(db: Session, session: DietSession) -> dict[int, tuple[float, int]]:
-    """会期内の全議員の質問品質集約スコアを一括取得する。
-
-    Returns:
-        {member_id: (avg_quality, analyzed_count)}
-    """
+def _compute_quality_scores_bulk(db: Session, session: DietSession) -> dict[int, dict]:
+    """会期内の質問品質サブスコア平均を一括取得する。"""
     try:
         results = (
             db.query(
                 SpeechQualityScore.member_id,
-                func.avg(SpeechQualityScore.overall_quality).label("avg_quality"),
+                func.avg(SpeechQualityScore.policy_relevance).label("policy_relevance"),
+                func.avg(SpeechQualityScore.constructiveness).label("constructiveness"),
+                func.avg(SpeechQualityScore.expertise).label("expertise"),
+                func.avg(SpeechQualityScore.national_interest).label("national_interest"),
+                func.avg(SpeechQualityScore.overall_quality).label("overall_quality"),
                 func.count(SpeechQualityScore.id).label("analyzed_count"),
             )
             .filter(SpeechQualityScore.session_id == session.id)
             .group_by(SpeechQualityScore.member_id)
             .all()
         )
-        return {row.member_id: (float(row.avg_quality), int(row.analyzed_count)) for row in results}
+        return {
+            row.member_id: {
+                "policy_relevance": float(row.policy_relevance or 0),
+                "constructiveness": float(row.constructiveness or 0),
+                "expertise": float(row.expertise or 0),
+                "national_interest": float(row.national_interest or 0),
+                "overall_quality": float(row.overall_quality or 0),
+                "analyzed_count": int(row.analyzed_count),
+            }
+            for row in results
+        }
     except Exception:
         db.rollback()
         logger.info("speech_quality_scores table not available, skipping quality scores")
@@ -784,21 +975,36 @@ def _compute_fund_data_bulk(db: Session) -> dict[int, dict]:
 
 def _compute_question_quality(
     member: Member,
-    quality_scores: dict[int, tuple[float, int]] | None = None,
-) -> tuple[float, dict]:
-    """質問品質スコア (QQS) — LLM分析結果の集約値。
+    quality_scores: dict | None = None,
+) -> tuple[float | None, float, dict]:
+    """質問品質スコア (QQS) 絶対尺度。
 
-    speech_quality パイプラインで事前に分析された結果を使用する。
-    未分析の場合は 0.0 を返す。
+    既存のサブスコアを建設性・国益重視で再重み付けする (再分析なしで
+    観点を強める)。分析5件未満は欠測 (None)。
     """
     if not quality_scores or member.id not in quality_scores:
-        return 0.0, {"avg_quality": 0.0, "analyzed_speeches": 0}
+        return None, 0.0, {"missing": True, "avg_quality": 0.0, "analyzed_speeches": 0}
 
-    avg_quality, count = quality_scores[member.id]
-    return avg_quality, {
-        "avg_quality": round(avg_quality, 1),
-        "analyzed_speeches": count,
+    q = quality_scores[member.id]
+    axis, reweighted = quality_axis_from_subscores(
+        q["policy_relevance"],
+        q["constructiveness"],
+        q["expertise"],
+        q["national_interest"],
+        q["analyzed_count"],
+    )
+    breakdown = {
+        "axis_score": axis,
+        "missing": axis is None,
+        "avg_quality": round(q["overall_quality"], 1),
+        "reweighted_quality": round(reweighted, 1),
+        "policy_relevance": round(q["policy_relevance"], 1),
+        "constructiveness": round(q["constructiveness"], 1),
+        "expertise": round(q["expertise"], 1),
+        "national_interest": round(q["national_interest"], 1),
+        "analyzed_speeches": q["analyzed_count"],
     }
+    return axis, round(reweighted, 1), breakdown
 
 
 def _normalize_group(
@@ -806,7 +1012,7 @@ def _normalize_group(
     member_ids: list[int],
     normalized_scores: dict[int, dict],
 ):
-    """比較群内でパーセンタイルランク正規化する。
+    """[廃止・互換用] 比較群内でパーセンタイルランク正規化する。v2では未使用。
 
     同点の議員には平均ランク方式で同一パーセンタイルを付与。
     最高値は100に到達する（rank / (n-1) * 100）。
@@ -857,26 +1063,29 @@ def _normalize_group(
 
 
 def compute_total(normalized: dict, weights: dict | None = None) -> float:
-    """正規化スコアから総合スコアを算出する。"""
+    """軸スコアから総合スコアを算出する。欠測軸 (None/欠落) は除外して再正規化する。"""
     w = weights or DEFAULT_WEIGHTS
-    total = (
-        normalized.get("legislative_activity", 0) * w["legislative_activity"]
-        + normalized.get("voting_behavior", 0) * w["voting_behavior"]
-        + normalized.get("policy_influence", 0) * w["policy_influence"]
-        + normalized.get("transparency", 0) * w["transparency"]
-        + normalized.get("question_quality", 0) * w["question_quality"]
-    )
-    return round(total, 1)
+    total = 0.0
+    weight_sum = 0.0
+    for axis in AXES:
+        value = normalized.get(axis)
+        if value is None:
+            continue
+        total += value * w[axis]
+        weight_sum += w[axis]
+    if weight_sum == 0:
+        return 0.0
+    return round(total / weight_sum, 1)
 
 
 def compute_grade(total: float) -> str:
-    """総合スコアからグレードを判定する。"""
-    if total >= 80:
+    """総合スコアからグレードを判定する (絶対尺度v2の分布に合わせた閾値)。"""
+    if total >= 35:
         return "A"
-    if total >= 60:
+    if total >= 28:
         return "B"
-    if total >= 40:
-        return "C"
     if total >= 20:
+        return "C"
+    if total >= 12:
         return "D"
     return "F"
