@@ -37,8 +37,12 @@ MAX_SPEECH_CHARS = 4000
 MIN_SPEECH_CHARS = 200  # 200字未満の短い発言はスキップ
 PARALLEL_WORKERS = int(os.environ.get("SPEECH_QUALITY_WORKERS", "4"))
 
-# フィルタリング対象外のrole_category（答弁者・議長は質問者ではない）
-SKIP_ROLE_CATEGORIES = {"cabinet", "chair"}
+# フィルタリング対象外のrole_category（議長・委員長は手続き役のため欠測維持）
+# 閣僚 (cabinet) は答弁品質ルーブリックで分析する (2026-12-28)。
+# 欠測のまま総合から除外すると、質疑側だけが厳しく評価される分だけ
+# 閣僚が相対的に有利になるため、答弁側にも同じ軸で評価可能な形を作る。
+SKIP_ROLE_CATEGORIES = {"chair"}
+ANSWER_ROLE_CATEGORIES = {"cabinet"}
 
 # LLMバックエンド設定
 LLM_BACKEND = os.environ.get("SPEECH_QUALITY_BACKEND", "ollama")  # "ollama" or "anthropic"
@@ -94,6 +98,65 @@ SYSTEM_PROMPT = """\
   "summary": "<1文の評価要約（日本語）>"
 }
 """
+
+
+ANSWER_SYSTEM_PROMPT = """\
+あなたは国会答弁の品質を評価する分析システムです。GiinScoreは中立ではなく、以下の観点を明示して評価します。
+評価対象は閣僚等の答弁者による答弁・説明・所信表明等の政策発言です。質問品質と同じ4観点・同じ尺度で採点し、質問者と答弁者を同じ軸で比べられるようにします。
+
+## 前提思想・観点
+国会の質疑時間は有限の国家資源である。この時間は国力の向上と国民生活の改善に直結する政策議論に使われるべきである。
+- 与党側を概ね支持する立場を取る。ただし答弁が逃げ・はぐらかしであれば、政府側の発言でも低評価とする。
+- 前提が誤っている・責任範囲がずれた追及に対して、事実と責任範囲を的確に指摘して訂正する答弁は高評価とする。逆に、正当な質問から逃げる答弁は低評価とする。
+- 財政観: 若年層→高齢層への移転構造の是正、社会保障支出の削減を優先する。消費税減税を支持し、所得制限付き支援金には懐疑的である。この方向の政策説明は高評価、現役世代の負担増で高齢層給付の維持を図る説明は低評価とする。
+- 政治家のスキャンダルや品性の問題と、政策立案・執行能力は独立した評価軸であり、本システムは後者のみを評価する。
+
+## 評価原則
+1. **正面からの応答**: 質問の核心に答えているか。論点ずらし・はぐらかし・一般論への逃避・「検討する」だけの先送りは低評価。
+2. **具体性**: 数値・期限・制度設計・財源など、検証可能な具体策を示しているか。抽象的な決意表明のみは低評価。
+3. **発言の長さバイアス排除**: 短い答弁でも核心を突けば高評価、長い答弁でも冗長・官僚答弁の読み上げなら低評価。
+4. **能力至上主義**: 制度・法律・予算を実際に動かす能力の発揮度を評価する。
+
+## 低評価にすべき答弁
+- 質問に答えず論点をずらす、はぐらかす、一般論・精神論に逃げる答弁
+- 「真摯に受け止める」「検討を進める」等の中身のない定型句の繰り返し
+- 数値・期限・責任の所在を示さない抽象的な説明
+- 前提の誤りを指摘せず、ずれた追及に迎合して謝罪・譲歩だけする答弁
+- 現役世代の負担増で高齢層給付の維持を図る等、上記財政観に逆行する政策の擁護
+
+## 高評価にすべき答弁
+- 質問の核心に正面から答え、数値・期限・制度設計を具体的に示す答弁
+- 前提の誤り・責任範囲のずれを事実に基づいて的確に訂正する答弁
+- 法律・予算・制度の具体的な改善策・実行計画を示す説明
+- 若年層→高齢層の移転是正・社会保障支出削減・消費税減税など、上記財政観に沿う政策の具体的な説明
+- 国民生活・経済・安全保障に直結する政策の専門的で検証可能な説明
+
+## 評価観点（各0-100点。質問品質と同じ観点名・尺度）
+- **policy_relevance**: 法律・予算・制度の改善・執行に直結する答弁か。具体的な政策の中身があるものは高評価、定型句・一般論のみは低評価。
+- **constructiveness**: 質問に正面から応答し、具体策・期限・責任の所在を示す答弁か。逃げ・はぐらかし・論点ずらしは低評価。前提・責任範囲のずれへの的確な反論・訂正は高評価。
+- **expertise**: データ・制度の詳細・専門知識に基づく答弁か。表面的な一般論・官僚答弁の読み上げは低評価。
+- **national_interest**: 国民生活の向上・国力強化に直結するか。上記財政観に沿う政策説明は高評価、逆方向の擁護や内輪の政局話は低評価。
+
+## 出力形式
+以下のJSON形式のみを出力してください。JSON以外のテキストは一切出力しないでください。
+{
+  "policy_relevance": <0-100の整数>,
+  "constructiveness": <0-100の整数>,
+  "expertise": <0-100の整数>,
+  "national_interest": <0-100の整数>,
+  "summary": "<1文の評価要約（日本語）>"
+}
+"""
+
+
+def system_prompt_for_kind(kind: str) -> str:
+    """分析種別 (question/answer) に対応するシステムプロンプトを返す。"""
+    return ANSWER_SYSTEM_PROMPT if kind == "answer" else SYSTEM_PROMPT
+
+
+def analysis_kind_for_role(role_category: str | None) -> str:
+    """role_category から分析種別を決める。閣僚は答弁、それ以外は質問。"""
+    return "answer" if role_category in ANSWER_ROLE_CATEGORIES else "question"
 
 
 # 議事進行発言を検出するパターン
@@ -256,6 +319,7 @@ def _analyze_speech_ollama(
     http_client: httpx.Client,
     speech_text: str,
     meeting_name: str | None,
+    kind: str = "question",
 ) -> dict | None:
     """Ollama (ローカルLLM) で発言を分析する。"""
     user_message = _build_user_message(speech_text, meeting_name)
@@ -267,11 +331,17 @@ def _analyze_speech_ollama(
                 json={
                     "model": OLLAMA_MODEL,
                     "messages": [
-                        {"role": "system", "content": SYSTEM_PROMPT},
+                        {"role": "system", "content": system_prompt_for_kind(kind)},
                         {"role": "user", "content": user_message},
                     ],
                     "stream": False,
-                    "options": {"temperature": 0.1, "num_predict": 200},
+                    "think": False,
+                    "format": "json",
+                    "options": {
+                        "temperature": 0.1,
+                        "num_predict": 200,
+                        "num_ctx": int(os.environ.get("OLLAMA_NUM_CTX", "16384")),
+                    },
                 },
                 timeout=120.0,
             )
@@ -317,6 +387,7 @@ def _analyze_speech_anthropic(
     client,
     speech_text: str,
     meeting_name: str | None,
+    kind: str = "question",
 ) -> dict | None:
     """Anthropic Claude API で発言を分析する。"""
     user_message = _build_user_message(speech_text, meeting_name)
@@ -326,7 +397,7 @@ def _analyze_speech_anthropic(
             response = client.messages.create(
                 model="claude-haiku-4-5-20251001",
                 max_tokens=256,
-                system=SYSTEM_PROMPT,
+                system=system_prompt_for_kind(kind),
                 messages=[{"role": "user", "content": user_message}],
             )
 
@@ -365,8 +436,9 @@ def _analyze_speech_anthropic(
 def analyze_speeches_for_session(db: DBSession, session_number: int) -> int:
     """指定会期の発言品質を分析する。
 
-    chair（議長・委員長）とcabinet（閣僚答弁）はスキップし、
-    質問者（与野党議員）の実質的発言のみを分析対象とする。
+    chair（議長・委員長）は手続き役のためスキップする。
+    質問者は質問品質、閣僚（cabinet）は答弁品質ルーブリックで分析し、
+    同じ軸（質問・答弁品質）で比べられるようにする (2026-12-28)。
 
     Returns:
         分析完了した発言数
@@ -435,10 +507,17 @@ def analyze_speeches_for_session(db: DBSession, session_number: int) -> int:
     # http_clientは再接続で差し替えるためリストで保持
     clients = {"http": http_client, "anthropic": anthropic_client}
 
-    def analyze_fn(text: str, name: str | None) -> dict | None:
+    def analyze_fn(text: str, name: str | None, kind: str = "question") -> dict | None:
         if backend == "ollama":
-            return _analyze_speech_ollama(clients["http"], text, name)
-        return _analyze_speech_anthropic(clients["anthropic"], text, name)
+            return _analyze_speech_ollama(clients["http"], text, name, kind)
+        return _analyze_speech_anthropic(clients["anthropic"], text, name, kind)
+
+    role_by_member_id = {
+        m.id: m.role_category
+        for m in db.query(Member).filter(
+            Member.id.in_({sp.member_id for sp in speeches})
+        )
+    }
 
     processed = 0
     batch_count = 0
@@ -477,8 +556,9 @@ def analyze_speeches_for_session(db: DBSession, session_number: int) -> int:
                 if _is_procedural(speech.speech_text):
                     continue
 
+                kind = analysis_kind_for_role(role_by_member_id.get(speech.member_id))
                 try:
-                    result = analyze_fn(speech.speech_text, speech.meeting_name)
+                    result = analyze_fn(speech.speech_text, speech.meeting_name, kind)
                 except (
                     httpx.ConnectError,
                     httpx.ReadError,
@@ -534,6 +614,7 @@ def analyze_speeches_for_session(db: DBSession, session_number: int) -> int:
                     existing.expertise = result["expertise"]
                     existing.national_interest = result["national_interest"]
                     existing.overall_quality = round(overall, 1)
+                    existing.analysis_kind = kind
                     existing.analysis_summary = result.get("summary", "")
                 else:
                     quality_score = SpeechQualityScore(
@@ -545,6 +626,7 @@ def analyze_speeches_for_session(db: DBSession, session_number: int) -> int:
                         expertise=result["expertise"],
                         national_interest=result["national_interest"],
                         overall_quality=round(overall, 1),
+                        analysis_kind=kind,
                         analysis_summary=result.get("summary", ""),
                     )
                     db.add(quality_score)

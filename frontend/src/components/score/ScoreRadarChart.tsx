@@ -21,10 +21,10 @@ export function ScoreRadarChart({ legislative_activity, voting_behavior, policy_
     { axis: "投票行動", value: voting_behavior },
     { axis: "政策影響力", value: policy_influence },
     { axis: "透明性", value: transparency },
-    { axis: "質問品質", value: question_quality },
+    { axis: "質問・答弁品質", value: question_quality },
   ];
 
-  const ariaLabel = `5軸レーダーチャート: 立法活動${legislative_activity.toFixed(0)}, 投票行動${voting_behavior.toFixed(0)}, 政策影響力${policy_influence.toFixed(0)}, 透明性${transparency.toFixed(0)}, 質問品質${question_quality.toFixed(0)}`;
+  const ariaLabel = `5軸レーダーチャート: 立法活動${legislative_activity.toFixed(0)}, 投票行動${voting_behavior.toFixed(0)}, 政策影響力${policy_influence.toFixed(0)}, 透明性${transparency.toFixed(0)}, 質問・答弁品質${question_quality.toFixed(0)}`;
 
   return (
     <div role="img" aria-label={ariaLabel}>

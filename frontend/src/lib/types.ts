@@ -296,7 +296,7 @@ export const AXIS_LABELS: Record<string, string> = {
   voting_behavior: "投票行動",
   policy_influence: "政策影響力",
   transparency: "透明性",
-  question_quality: "質問品質",
+  question_quality: "質問・答弁品質",
 };
 
 export const AXIS_DESCRIPTIONS: Record<string, string> = {
@@ -378,5 +378,5 @@ export const SCORE_AXIS_OPTIONS: { value: string; label: string }[] = [
   { value: "voting_behavior", label: "投票行動" },
   { value: "policy_influence", label: "政策影響力" },
   { value: "transparency", label: "透明性" },
-  { value: "question_quality", label: "質問品質" },
+  { value: "question_quality", label: "質問・答弁品質" },
 ];

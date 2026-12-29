@@ -1,13 +1,14 @@
 """スコアリングエンジン v2 (2026-12-28)
 
-5軸スコア (立法活動/投票行動/政策影響力/透明性/質問品質) を
+5軸スコア (立法活動/投票行動/政策影響力/透明性/質問・答弁品質) を
 絶対尺度 (飽和型スケーリング) で算出する。比較群内パーセンタイルは廃止:
 実績がほぼ無い軸はほぼ0点になり、短い発言の積み上げや
 「比較群の大半が0」による水増しで高得点にはならない。
 
 観点 (CLAUDE.md 参照): 国力・国民生活の向上と質疑時間の生産性を核に、
 政府・与党の立法成果 (成立閣法) と閣法への賛成を上限付きで評価し、
-パフォーマンス追及は質問品質の建設性・国益で減点する。
+パフォーマンス追及は質問品質の建設性・国益で減点し、閣僚は答弁品質
+(正面応答・具体性) で同じ軸を評価する (2026-12-28)。
 個人名・政党名による直接の順位操作はしない (行動ベースのみ)。
 """
 
@@ -835,11 +836,16 @@ def _compute_sleeping_penalties_bulk(db: Session, session: DietSession) -> dict[
 
 
 def _compute_quality_scores_bulk(db: Session, session: DietSession) -> dict[int, dict]:
-    """会期内の質問品質サブスコア平均を一括取得する。"""
+    """会期内の質問・答弁品質サブスコア平均を種別ごとに一括取得する。
+
+    戻り値: {member_id: {"question": {...}, "answer": {...}}}
+    閣僚は answer、それ以外は question を軸に使う (2026-12-28)。
+    """
     try:
         results = (
             db.query(
                 SpeechQualityScore.member_id,
+                SpeechQualityScore.analysis_kind,
                 func.avg(SpeechQualityScore.policy_relevance).label("policy_relevance"),
                 func.avg(SpeechQualityScore.constructiveness).label("constructiveness"),
                 func.avg(SpeechQualityScore.expertise).label("expertise"),
@@ -848,11 +854,13 @@ def _compute_quality_scores_bulk(db: Session, session: DietSession) -> dict[int,
                 func.count(SpeechQualityScore.id).label("analyzed_count"),
             )
             .filter(SpeechQualityScore.session_id == session.id)
-            .group_by(SpeechQualityScore.member_id)
+            .group_by(SpeechQualityScore.member_id, SpeechQualityScore.analysis_kind)
             .all()
         )
-        return {
-            row.member_id: {
+        out: dict[int, dict] = {}
+        for row in results:
+            kind = row.analysis_kind or "question"
+            out.setdefault(row.member_id, {})[kind] = {
                 "policy_relevance": float(row.policy_relevance or 0),
                 "constructiveness": float(row.constructiveness or 0),
                 "expertise": float(row.expertise or 0),
@@ -860,8 +868,7 @@ def _compute_quality_scores_bulk(db: Session, session: DietSession) -> dict[int,
                 "overall_quality": float(row.overall_quality or 0),
                 "analyzed_count": int(row.analyzed_count),
             }
-            for row in results
-        }
+        return out
     except Exception:
         db.rollback()
         logger.info("speech_quality_scores table not available, skipping quality scores")
@@ -973,19 +980,51 @@ def _compute_fund_data_bulk(db: Session) -> dict[int, dict]:
         return {}
 
 
+def _select_quality_source(member: Member, by_kind: dict) -> tuple[str | None, dict | None]:
+    """議員の役割に応じて使う品質スコア種別を選ぶ。
+
+    閣僚は答弁品質 (answer) を優先し、なければ質問品質にフォールバック。
+    それ以外は質問品質を優先し、なければ答弁品質を使う。
+    旧形式 (種別なしの平坦な dict) も受け付ける。
+    """
+    if not by_kind:
+        return None, None
+    if "analyzed_count" in by_kind:  # 旧形式
+        return "question", by_kind
+    preferred = "answer" if member.role_category == "cabinet" else "question"
+    fallback = "question" if preferred == "answer" else "answer"
+    if preferred in by_kind:
+        return preferred, by_kind[preferred]
+    if fallback in by_kind:
+        return fallback, by_kind[fallback]
+    return None, None
+
+
 def _compute_question_quality(
     member: Member,
     quality_scores: dict | None = None,
 ) -> tuple[float | None, float, dict]:
-    """質問品質スコア (QQS) 絶対尺度。
+    """質問・答弁品質スコア (QQS) 絶対尺度。
 
-    既存のサブスコアを建設性・国益重視で再重み付けする (再分析なしで
-    観点を強める)。分析5件未満は欠測 (None)。
+    質問者は質問品質、閣僚は答弁品質のサブスコアを建設性・国益重視で
+    再重み付けする。分析5件未満は欠測 (None)。
     """
     if not quality_scores or member.id not in quality_scores:
-        return None, 0.0, {"missing": True, "avg_quality": 0.0, "analyzed_speeches": 0}
+        return None, 0.0, {
+            "missing": True,
+            "source": None,
+            "avg_quality": 0.0,
+            "analyzed_speeches": 0,
+        }
 
-    q = quality_scores[member.id]
+    source, q = _select_quality_source(member, quality_scores[member.id])
+    if q is None:
+        return None, 0.0, {
+            "missing": True,
+            "source": None,
+            "avg_quality": 0.0,
+            "analyzed_speeches": 0,
+        }
     axis, reweighted = quality_axis_from_subscores(
         q["policy_relevance"],
         q["constructiveness"],
@@ -996,6 +1035,7 @@ def _compute_question_quality(
     breakdown = {
         "axis_score": axis,
         "missing": axis is None,
+        "source": source,
         "avg_quality": round(q["overall_quality"], 1),
         "reweighted_quality": round(reweighted, 1),
         "policy_relevance": round(q["policy_relevance"], 1),

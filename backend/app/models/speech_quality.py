@@ -1,4 +1,4 @@
-from sqlalchemy import Float, ForeignKey, Integer, Text, UniqueConstraint
+from sqlalchemy import Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -27,6 +27,11 @@ class SpeechQualityScore(Base):
 
     # 総合品質スコア (4観点の平均)
     overall_quality: Mapped[float] = mapped_column(Float, default=0.0)
+
+    # 分析種別: question (質問者) / answer (閣僚等の答弁者) (2026-12-28)
+    analysis_kind: Mapped[str] = mapped_column(
+        String(20), default="question", server_default="question", nullable=False, index=True
+    )
 
     # LLM分析の要約
     analysis_summary: Mapped[str | None] = mapped_column(Text, nullable=True)

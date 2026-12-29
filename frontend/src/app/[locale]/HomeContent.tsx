@@ -568,7 +568,7 @@ export default function HomeContent() {
                     voting_behavior: "投票行動",
                     policy_influence: "政策影響力",
                     transparency: "透明性",
-                    question_quality: "質問品質",
+                    question_quality: "質問・答弁品質",
                   };
                   return (
                     <div key={axis} className="rounded-lg border p-3 bg-background">
@@ -784,7 +784,7 @@ export default function HomeContent() {
           <Link href="/quality-ranking" className="group rounded-lg border p-4 card-hover hover:border-blue-200 dark:hover:border-blue-800 transition-colors">
             <div className="flex items-center gap-2 mb-1">
               <svg className="h-4 w-4 text-rose-500" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}><path strokeLinecap="round" strokeLinejoin="round" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z" /></svg>
-              <p className="text-sm font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">質問品質ランキング</p>
+              <p className="text-sm font-medium group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">質問・答弁品質ランキング</p>
             </div>
             <p className="text-xs text-muted-foreground">国会質疑の生産性を評価・比較</p>
           </Link>

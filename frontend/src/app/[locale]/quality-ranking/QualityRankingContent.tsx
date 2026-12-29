@@ -54,8 +54,8 @@ export default function QualityRankingContent() {
     <div className="mx-auto max-w-7xl px-4 py-8">
       <div className="mb-8">
         <div className="flex items-center gap-3 mb-2">
-          <h1 className="text-2xl font-bold text-foreground">質問品質ランキング</h1>
-          <ShareButton title="質問品質ランキング | GiinScore" />
+          <h1 className="text-2xl font-bold text-foreground">質問・答弁品質ランキング</h1>
+          <ShareButton title="質問・答弁品質ランキング | GiinScore" />
         </div>
         <p className="text-sm text-muted-foreground">
           国会での質疑内容をAI分析し、政策的妥当性・建設性・専門性・国益への貢献度を評価したランキングです
@@ -90,7 +90,7 @@ export default function QualityRankingContent() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="question_quality">質問品質順</SelectItem>
+            <SelectItem value="question_quality">質問・答弁品質順</SelectItem>
             <SelectItem value="legislative_activity">立法活動順</SelectItem>
             <SelectItem value="policy_influence">政策影響力順</SelectItem>
             <SelectItem value="transparency">透明性順</SelectItem>
@@ -102,7 +102,7 @@ export default function QualityRankingContent() {
       <Card className="mb-6 bg-slate-50 dark:bg-slate-900/50">
         <CardContent className="p-4">
           <p className="text-xs text-muted-foreground">
-            質問品質スコアは、国会での発言内容をAIが分析し、①政策的関連性 ②建設性（対案や改善提案の有無）③専門性 ④国益への直接的貢献度 の4軸で評価した結果です。
+            質問・答弁品質スコアは、国会での発言内容をAIが分析し、①政策的関連性 ②建設性（対案や改善提案の有無）③専門性 ④国益への直接的貢献度 の4軸で評価した結果です。
             スキャンダル追及のみの質問やパフォーマンス質問は低評価となります。
           </p>
         </CardContent>
@@ -138,7 +138,7 @@ export default function QualityRankingContent() {
                       </div>
                       <div className="flex items-center justify-between">
                         <div>
-                          <p className="text-xs text-muted-foreground">質問品質</p>
+                          <p className="text-xs text-muted-foreground">質問・答弁品質</p>
                           <p className="text-xl font-bold">{qqScore.toFixed(1)}</p>
                         </div>
                         <div className="text-right">
@@ -197,7 +197,7 @@ export default function QualityRankingContent() {
                       <th scope="col" className="p-3">政党</th>
                       <th scope="col" className="p-3 hidden md:table-cell">院</th>
                       <th scope="col" className="p-3 text-center">グレード</th>
-                      <th scope="col" className="p-3 text-right font-bold">質問品質</th>
+                      <th scope="col" className="p-3 text-right font-bold">質問・答弁品質</th>
                       <th scope="col" className="p-3 text-right">総合</th>
                       <th scope="col" className="p-3 hidden lg:table-cell text-right">立法</th>
                       <th scope="col" className="p-3 hidden lg:table-cell text-right">影響力</th>

@@ -411,8 +411,8 @@ class TestAnalyzeSpeechesForSession:
 
     @patch("app.pipeline.notify._send_webhook")
     @patch("app.pipeline.speech_quality.time.sleep")
-    def test_skips_chair_and_cabinet(self, mock_sleep, mock_webhook, db: Session):
-        """chair/cabinetロールの議員はスキップされる。"""
+    def test_skips_chair_but_analyzes_cabinet_as_answer(self, mock_sleep, mock_webhook, db: Session):
+        """chairはスキップされ、cabinetは答弁品質として分析される (2026-12-28)。"""
         from app.pipeline.speech_quality import analyze_speeches_for_session
 
         s = DietSession(id=1, session_number=215, kind="通常")
@@ -452,8 +452,15 @@ class TestAnalyzeSpeechesForSession:
         ):
             result = analyze_speeches_for_session(db, 215)
 
-        # member_id=3（質問者）のみ分析される
-        assert result == 1
+        # member_id=2（大臣・答弁）と3（質問者）が分析され、1（委員長）はスキップ
+        assert result == 2
+        from app.models.speech_quality import SpeechQualityScore
+
+        kinds = {
+            row.member_id: row.analysis_kind
+            for row in db.query(SpeechQualityScore).all()
+        }
+        assert kinds == {2: "answer", 3: "question"}
 
     @patch("app.pipeline.notify._send_webhook")
     @patch("app.pipeline.speech_quality.time.sleep")

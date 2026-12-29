@@ -239,7 +239,7 @@ def pipeline_seed(db: Session):
             speech_text=short_text,
             speech_chars=50,
         ),
-        # 大臣の答弁 (スキップ: cabinet)
+        # 大臣の答弁 (分析対象: 答弁品質)
         Speech(
             id=4,
             session_id=1,
@@ -306,15 +306,15 @@ class TestAnalyzeSpeechesFlow:
         reset_quality_tracker()
         result = analyze_speeches_for_session(db, 215)
 
-        # speech 1, 2 が分析対象 (3=短い, 4=cabinet, 5=chair, 6=議事進行)
-        # speech 6 は procedural なのでパイプライン内でスキップ
-        # DB上はspeech_charsとrole_categoryフィルタで 1,2,6 が候補
-        # 6 は _is_procedural でスキップ → 実際の分析は2件
-        assert result == 2
+        # speech 1, 2 (質問) と 4 (大臣の答弁) が分析対象
+        # (3=短い, 5=chair, 6=議事進行はスキップ)
+        assert result == 3
 
         # DBに保存されている
         saved = db.query(SpeechQualityScore).all()
-        assert len(saved) == 2
+        assert len(saved) == 3
+        kinds = {row.speech_id: row.analysis_kind for row in saved}
+        assert kinds == {1: "question", 2: "question", 4: "answer"}
 
     @patch("app.pipeline.notify._send_webhook")
     @patch("app.pipeline.speech_quality.httpx.Client")
@@ -367,8 +367,8 @@ class TestAnalyzeSpeechesFlow:
         reset_quality_tracker()
         result = analyze_speeches_for_session(db, 215)
 
-        # speech 2 のみ新規分析
-        assert result == 1
+        # speech 2 (質問) と 4 (答弁) が新規分析
+        assert result == 2
 
     @patch("app.pipeline.notify._send_webhook")
     @patch("app.pipeline.speech_quality.httpx.Client")

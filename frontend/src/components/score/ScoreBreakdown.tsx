@@ -182,7 +182,7 @@ function QualityDetail({ d }: { d: QuestionQualityBreakdown }) {
   return (
     <div className="space-y-0.5">
       <Stat
-        label="平均質問品質"
+        label="平均質問・答弁品質"
         value={d.avg_quality?.toFixed(1) ?? "0"}
         unit="/100"
         bar={d.avg_quality}

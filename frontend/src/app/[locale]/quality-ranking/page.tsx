@@ -4,11 +4,11 @@ import { LoadingSpinner } from "@/components/ui/loading";
 import QualityRankingContent from "./QualityRankingContent";
 
 export const metadata: Metadata = {
-  title: "質問品質ランキング | GiinScore",
-  description: "国会議員の質問品質スコアランキング。建設的な政策議論ができている議員を可視化。",
+  title: "質問・答弁品質ランキング | GiinScore",
+  description: "国会議員の質問・答弁品質スコアランキング。建設的な政策議論ができている議員を可視化。",
   openGraph: {
-    title: "質問品質ランキング | GiinScore",
-    description: "国会議員の質問品質スコアランキング。建設的な政策議論ができている議員を可視化。",
+    title: "質問・答弁品質ランキング | GiinScore",
+    description: "国会議員の質問・答弁品質スコアランキング。建設的な政策議論ができている議員を可視化。",
   },
 };
 

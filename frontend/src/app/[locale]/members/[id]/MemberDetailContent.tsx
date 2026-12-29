@@ -41,7 +41,7 @@ function useScoreComparison(
       { key: "voting_behavior" as const, label: "投票行動" },
       { key: "policy_influence" as const, label: "政策影響力" },
       { key: "transparency" as const, label: "透明性" },
-      { key: "question_quality" as const, label: "質問品質" },
+      { key: "question_quality" as const, label: "質問・答弁品質" },
     ];
     // Overall average is total score average; for per-axis we use 50 as the expected center since they're percentile ranks
     const comparisons = axes.map((a) => ({
@@ -77,7 +77,7 @@ function generateMemberSummary(
     { key: "voting_behavior", label: "投票行動", value: scores.voting_behavior },
     { key: "policy_influence", label: "政策影響力", value: scores.policy_influence },
     { key: "transparency", label: "透明性", value: scores.transparency },
-    { key: "question_quality", label: "質問品質", value: scores.question_quality },
+    { key: "question_quality", label: "質問・答弁品質", value: scores.question_quality },
   ];
   const strengths = axes.filter((a) => a.value >= 70).map((a) => a.label);
   const weaknesses = axes.filter((a) => a.value < 30).map((a) => a.label);
@@ -264,7 +264,7 @@ export default function MemberDetailContent({ params }: MemberDetailContentProps
     });
   }, [latestScore]);
 
-  // 質問品質集計サマリー
+  // 質問・答弁品質集計サマリー
   const qualitySummary = useMemo(() => {
     if (qualityItems.length === 0) return null;
     const sum = { policy_relevance: 0, constructiveness: 0, expertise: 0, national_interest: 0, overall: 0 };
@@ -492,7 +492,7 @@ export default function MemberDetailContent({ params }: MemberDetailContentProps
                 {[
                   { label: "標準", w: { legislative_activity: 25, voting_behavior: 20, policy_influence: 20, transparency: 15, question_quality: 20 } },
                   { label: "立法重視", w: { legislative_activity: 50, voting_behavior: 10, policy_influence: 20, transparency: 5, question_quality: 15 } },
-                  { label: "質問品質重視", w: { legislative_activity: 15, voting_behavior: 10, policy_influence: 15, transparency: 10, question_quality: 50 } },
+                  { label: "質問・答弁品質重視", w: { legislative_activity: 15, voting_behavior: 10, policy_influence: 15, transparency: 10, question_quality: 50 } },
                   { label: "投票参加重視", w: { legislative_activity: 15, voting_behavior: 50, policy_influence: 15, transparency: 10, question_quality: 10 } },
                   { label: "成果重視", w: { legislative_activity: 15, voting_behavior: 10, policy_influence: 50, transparency: 5, question_quality: 20 } },
                 ].map((preset) => {
@@ -605,7 +605,7 @@ export default function MemberDetailContent({ params }: MemberDetailContentProps
       <Tabs value={activeTab} onValueChange={setActiveTab}>
         <TabsList>
           <TabsTrigger value="speeches">発言履歴</TabsTrigger>
-          <TabsTrigger value="speech-quality">質問品質</TabsTrigger>
+          <TabsTrigger value="speech-quality">質問・答弁品質</TabsTrigger>
           <TabsTrigger value="votes">投票記録</TabsTrigger>
           <TabsTrigger value="vote-pattern">投票パターン</TabsTrigger>
           <TabsTrigger value="written-questions">質問主意書</TabsTrigger>
@@ -676,16 +676,16 @@ export default function MemberDetailContent({ params }: MemberDetailContentProps
                   <svg className="h-10 w-10 text-muted-foreground/30 mb-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
                     <path strokeLinecap="round" strokeLinejoin="round" d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5" />
                   </svg>
-                  <p className="text-sm text-muted-foreground">質問品質のAI分析がまだ実行されていません</p>
+                  <p className="text-sm text-muted-foreground">質問・答弁品質のAI分析がまだ実行されていません</p>
                   <p className="text-xs text-muted-foreground/60 mt-1">日次パイプラインで順次分析されます</p>
                 </div>
               ) : (
                 <>
-                  {/* 質問品質 集計サマリー */}
+                  {/* 質問・答弁品質 集計サマリー */}
                   {qualitySummary && (
                     <div className="mb-6 rounded-lg border bg-muted/20 p-4">
                       <div className="flex items-center justify-between mb-3">
-                        <h3 className="text-sm font-semibold">質問品質の平均 ({qualitySummary.count}件分析済み)</h3>
+                        <h3 className="text-sm font-semibold">質問・答弁品質の平均 ({qualitySummary.count}件分析済み)</h3>
                         <span className="text-lg font-bold">{qualitySummary.avg_overall.toFixed(1)}<span className="text-xs text-muted-foreground font-normal ml-1">/ 100</span></span>
                       </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">

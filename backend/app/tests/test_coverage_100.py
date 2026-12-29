@@ -976,7 +976,7 @@ class TestSpeechQualityEdgeCases:
 
         call_count = 0
 
-        def fake_analyze(client, text, name):
+        def fake_analyze(client, text, name, kind="question"):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -1025,7 +1025,7 @@ class TestSpeechQualityEdgeCases:
 
         call_count = 0
 
-        def fake_analyze(client, text, name):
+        def fake_analyze(client, text, name, kind="question"):
             nonlocal call_count
             call_count += 1
             if call_count == 1:
@@ -1660,7 +1660,7 @@ class TestSpeechQualityMoreEdge:
             200, json={}, request=httpx.Request("GET", "https://example.com")
         )
 
-        def fake_analyze(client, text, name):
+        def fake_analyze(client, text, name, kind="question"):
             return {
                 "policy_relevance": 7.0,
                 "constructiveness": 6.0,
@@ -1738,7 +1738,7 @@ class TestSpeechQualityMoreEdge:
             )
         db.commit()
 
-        def always_error(client, text, name):
+        def always_error(client, text, name, kind="question"):
             raise ValueError("persistent error")
 
         mock_http = MagicMock()
